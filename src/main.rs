@@ -65,8 +65,7 @@ impl MemoryMap {
         }
     }
 
-    pub fn get_memory_map(&mut self, boot_services: &BootServices)
-        -> Result<(), MemoryMapError> {
+    pub fn get_memory_map(&mut self, boot_services: &BootServices) -> Result<(), MemoryMapError> {
         // バッファの存在確認
         if self.buffer.is_none() {
             return Err(MemoryMapError::BufferTooSmall);
@@ -96,9 +95,13 @@ impl MemoryMap {
 }
 
 // よりシンプルなC言語スタイルの実装（元のコードに近い）
+/// # Safety
+/// `map` は初期化済みで排他的にアクセスできること。`boot_services` は
+/// 呼び出し中有効で、GetMemoryMap の ABI とテーブル配置が一致すること。
+/// バッファは申告サイズ以上の書き込み可能な領域を持ち、必要なアラインメントを満たすこと。
 pub unsafe fn get_memory_map_simple(
     map: *mut MemoryMap,
-    boot_services: *const BootServices
+    boot_services: *const BootServices,
 ) -> EfiStatus {
     unsafe {
         if (*map).buffer.is_none() {
@@ -129,10 +132,7 @@ fn panic(_info: &PanicInfo) -> ! {
 
 // UEFIエントリポイント
 #[unsafe(no_mangle)]
-pub extern "efiapi" fn efi_main(
-    _handle: usize,
-    _system_table: *const u8
-) -> EfiStatus {
+pub extern "efiapi" fn efi_main(_handle: usize, _system_table: *const u8) -> EfiStatus {
     // 実際のUEFIアプリケーションのエントリポイント
     EFI_SUCCESS
 }
