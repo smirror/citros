@@ -1,10 +1,17 @@
-use crate::{file_status, serial};
+use crate::serial;
 use citros::KernelImage;
 use citros_boot::Region;
 use core::ptr::NonNull;
 use uefi::boot::{AllocateType, MemoryType, PAGE_SIZE, allocate_pages, free_pages};
-use uefi::fs::FileSystem;
+use uefi::fs::{self, FileSystem};
 use uefi::{Status, cstr16};
+
+fn file_status(error: fs::Error) -> Status {
+    match error {
+        fs::Error::Io(error) => error.uefi_error.status(),
+        _ => Status::INVALID_PARAMETER,
+    }
+}
 
 pub struct LoadedKernel {
     base: NonNull<u8>,

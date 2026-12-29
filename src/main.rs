@@ -6,9 +6,11 @@ extern crate alloc;
 use alloc::string::String;
 use citros_boot::{FrameBuffer, serial};
 use core::{fmt::Write, panic::PanicInfo};
-use uefi::fs::{self, FileSystem};
+use uefi::fs::FileSystem;
 use uefi::mem::memory_map::{MemoryMap, MemoryMapMeta, MemoryType};
 use uefi::prelude::*;
+use uefi::proto::media::file::{File, FileAttribute, FileMode};
+use uefi::proto::media::fs::SimpleFileSystem;
 
 mod graphics;
 mod handoff;
@@ -26,14 +28,18 @@ fn efi_main() -> Status {
 }
 
 fn prepare() -> Result<(loader::LoadedKernel, FrameBuffer), Status> {
-    let volume = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.status())?;
+    let mut volume = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.status())?;
+    // Diagnostic output is optional. Loading the ELF and taking the final map are not.
+    match save_memory_map(&mut volume) {
+        Ok(Some(meta)) => serial::print(format_args!(
+            "CITROS: memmap entries={} descriptor_size={}\r\n",
+            meta.entry_count(),
+            meta.desc_size
+        )),
+        Ok(None) => serial::write(b"CITROS: CSV skipped: already exists\r\n"),
+        Err(status) => serial::print(format_args!("CITROS: CSV skipped: {status:?}\r\n")),
+    }
     let mut esp = FileSystem::new(volume);
-    let meta = save_memory_map(&mut esp)?;
-    serial::print(format_args!(
-        "CITROS: memmap entries={} descriptor_size={}\r\n",
-        meta.entry_count(),
-        meta.desc_size
-    ));
     let kernel = loader::load(&mut esp)?;
     drop(esp);
     let frame = graphics::draw_samples()?;
@@ -46,11 +52,15 @@ fn prepare() -> Result<(loader::LoadedKernel, FrameBuffer), Status> {
     Ok((kernel, frame))
 }
 
-fn save_memory_map(esp: &mut FileSystem) -> Result<MemoryMapMeta, Status> {
+fn save_memory_map(volume: &mut SimpleFileSystem) -> Result<Option<MemoryMapMeta>, Status> {
     let path = cstr16!("\\memmap.csv");
-    if esp.try_exists(path).map_err(file_status)? {
-        serial::write(b"CITROS: refusing to overwrite existing memmap.csv\r\n");
-        return Err(Status::ACCESS_DENIED);
+    let mut root = volume.open_volume().map_err(|e| e.status())?;
+    // FileSystem::write deletes existing files. Never request deletion, and
+    // only attempt creation on an explicit NOT_FOUND from this boot volume.
+    match root.open(path, FileMode::Read, FileAttribute::empty()) {
+        Ok(_) => return Ok(None),
+        Err(e) if e.status() == Status::NOT_FOUND => (),
+        Err(e) => return Err(e.status()),
     }
 
     // 観察用のスナップショット。CSV 生成とファイル操作でマップが変わるため、
@@ -69,15 +79,14 @@ fn save_memory_map(esp: &mut FileSystem) -> Result<MemoryMapMeta, Status> {
         )
         .map_err(|_| Status::OUT_OF_RESOURCES)?;
     }
-    esp.write(path, csv.as_bytes()).map_err(file_status)?;
-    Ok(map.meta())
-}
-
-fn file_status(error: fs::Error) -> Status {
-    match error {
-        fs::Error::Io(error) => error.uefi_error.status(),
-        _ => Status::INVALID_PARAMETER,
-    }
+    let mut file = root
+        .open(path, FileMode::CreateReadWrite, FileAttribute::empty())
+        .map_err(|e| e.status())?
+        .into_regular_file()
+        .ok_or(Status::UNSUPPORTED)?;
+    file.write(csv.as_bytes()).map_err(|e| e.status())?;
+    file.flush().map_err(|e| e.status())?;
+    Ok(Some(map.meta()))
 }
 
 #[panic_handler]

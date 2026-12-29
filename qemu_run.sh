@@ -44,21 +44,4 @@ echo 'Wait for the kernel bootinfo message, then press Ctrl+C to export the CSV.
     -drive "if=pflash,format=raw,snapshot=on,file=$firmware/OVMF_VARS.fd" \
     -drive "format=raw,file=$esp"
 
-# Do not report success (or publish an old snapshot) on a loader error or reset.
-if ! grep -q '^CITROS: bootinfo ' "$work/serial.log"; then
-    echo 'Kernel handoff incomplete. CSV not exported.' >&2
-    exit 1
-fi
-# Don't replace a good export if the guest was stopped before flushing the file.
-entries=$(awk -F '[ =]' '/^CITROS: memmap entries=[0-9]+ / { print $4 }' "$work/serial.log")
-if [[ ! "$entries" =~ ^[1-9][0-9]*$ ]]; then
-    echo 'No completed memory map on COM1. CSV not exported.' >&2
-    exit 1
-fi
-mcopy -i "$esp" ::/memmap.csv "$work/memmap.csv"
-if [[ $(awk 'END { print NR - 1 }' "$work/memmap.csv") != "$entries" ]]; then
-    echo 'CSV row count differs from the UEFI descriptor count. CSV not exported.' >&2
-    exit 1
-fi
-mv "$work/memmap.csv" "$out/memmap.csv"
-echo "Saved $out/memmap.csv"
+bash scripts/finish_boot.sh "$work" "$out"
