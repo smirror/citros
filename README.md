@@ -22,14 +22,14 @@ The script builds both binaries and boots the loader without a graphical window.
 ```text
 CITROS: loader
 CITROS: memmap entries=50 descriptor_size=48
-CITROS: ELF [0x100000,0x103000) entry=0x100000
+CITROS: ELF [0x100000,0x104000) entry=0x100000
 CITROS: GOP 800x600 stride=800 Bgr
 CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83e000,0xe84e000)
 CITROS: kernel
 CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
 ```
 
-The [loader](src/main.rs) saves the CSV, loads the ELF and draws red, green and blue bars via GOP. `exited` is logged only after `ExitBootServices` succeeds. The [kernel](kernel/src/main.rs) prints the last two lines, then halts without returning to OVMF. The launcher checks CSV rows against the earlier `memmap` count before replacing the last export. If you set `CARGO_TARGET_DIR`, look for `memmap.csv` there instead.
+The [loader](src/main.rs) attempts a new CSV snapshot, loads the ELF and draws red, green and blue bars via GOP. `exited` is logged only after `ExitBootServices` succeeds. The [kernel](kernel/src/main.rs) prints the last two lines, then halts without returning to OVMF. The launcher checks CSV rows against the earlier `memmap` count before replacing the last export. If you set `CARGO_TARGET_DIR`, look for `memmap.csv` there instead.
 
 ### Compare memory maps
 
@@ -40,10 +40,13 @@ The [loader](src/main.rs) saves the CSV, loads the ELF and draws red, green and 
 python3 tests/qemu_memmap.py --evidence target/boot-check
 # Test missing, truncated, size-inconsistent and page-misaligned kernels.
 ./build.sh
-python3 tests/qemu_reject.py
+python3 tests/qemu_reject.py --evidence target/boot-check
+
+# Boot the same FAT twice, then test write protection and a full volume.
+python3 tests/qemu_media.py --evidence target/boot-check
 ```
 
-See `target/boot-check/gop-256.png` for the QEMU framebuffer. The test compares the resolution, final descriptor count and stride in `exited` and `bootinfo`, verifies a halted CPU in kernel code on its own stack, and checks the increase in conventional memory.
+An existing CSV, a read-only disk or a full volume produces `CITROS: CSV skipped:` without blocking boot or replacing a previous host export. See `target/boot-check/gop-256.png` for the loader's RGB bars and the kernel's `Hello, CitrOS!`, resolution, final map metrics and `Kernel ready` after scrolling. [Console and CI design (Japanese)](docs/console-and-boot.md). The test compares the resolution, final descriptor count and stride in `exited` and `bootinfo`, verifies a halted CPU in kernel code on its own stack, and checks the increase in conventional memory.
 
 The CSV contains the numeric UEFI type, physical start address, number of 4 KiB pages and attribute bits. Type 7 is `EfiConventionalMemory`. This snapshot is for inspection only: allocations and file I/O can invalidate its map key. Obtain a new map before `ExitBootServices`. See the [design notes (Japanese)](docs/memory-map.md).
 
@@ -57,7 +60,7 @@ The CSV contains the numeric UEFI type, physical start address, number of 4 KiB 
 
 ```sh
 cargo +stable fmt --all -- --check
-cargo +stable test --locked -p citros -p citros-boot --lib
+cargo +stable test --locked --workspace
 cargo +stable clippy --locked -p citros --target x86_64-unknown-uefi --all-features -- -D warnings
 cargo +stable clippy --locked -p citros-kernel --target x86_64-unknown-none --all-features -- -D warnings
 ./build.sh

@@ -22,16 +22,18 @@ rustup target add --toolchain stable x86_64-unknown-uefi x86_64-unknown-none
 ```text
 CITROS: loader
 CITROS: memmap entries=50 descriptor_size=48
-CITROS: ELF [0x100000,0x103000) entry=0x100000
+CITROS: ELF [0x100000,0x104000) entry=0x100000
 CITROS: GOP 800x600 stride=800 Bgr
 CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83e000,0xe84e000)
 CITROS: kernel
 CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
 ```
 
-[ローダー](src/main.rs)が CSV を保存し、ELF を配置して GOP の画面に赤・緑・青を描きます。`exited` は `ExitBootServices` 成功後の記録です。最後の2行は[カーネル](kernel/src/main.rs)自身が出力し、ファームウェアには戻らず `hlt` で待機します。QEMU 終了後、スクリプトが CSV の行数を最初の `memmap` と照合し、`target/memmap.csv` を更新します。`CARGO_TARGET_DIR` を指定した場合はその直下に出力します。
+[ローダー](src/main.rs)は保存先が新規で書き込める場合だけ CSV を保存し、ELF を配置して GOP の画面に赤・緑・青を描きます。`exited` は `ExitBootServices` 成功後の記録です。最後の2行は[カーネル](kernel/src/main.rs)自身が出力し、ファームウェアには戻らず `hlt` で待機します。QEMU 終了後、スクリプトが CSV の行数を最初の `memmap` と照合し、`target/memmap.csv` を更新します。`CARGO_TARGET_DIR` を指定した場合はその直下に出力します。
 
-### メモリマップを比較する
+既存の `memmap.csv`、読み取り専用、容量不足などでは `CITROS: CSV skipped:` が出ます。カーネルは起動し、ホストの前回の出力は更新しません。`CITROS: bootinfo` はシリアルでの成功の目印で、描画そのものは次の画面で確認してください。
+
+### 画面・メモリマップ・失敗時の挙動を確認する
 
 `QEMU_MEMORY=512M ./qemu_run.sh` で既定の 256 MiB からメモリを増やせます。以下はリポジトリ直下で実行します。Python 3 の標準ライブラリだけを使用します。
 
@@ -40,10 +42,13 @@ CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
 python3 tests/qemu_memmap.py --evidence target/boot-check
 # 一時ディスクでカーネルの欠落・切り詰め・サイズ矛盾・ページ内位置の不一致を検査
 ./build.sh
-python3 tests/qemu_reject.py
+python3 tests/qemu_reject.py --evidence target/boot-check
+
+# 同じ FAT での再起動、読み取り専用、容量不足
+python3 tests/qemu_media.py --evidence target/boot-check
 ```
 
-`target/boot-check/gop-256.png` で仮想画面の色見本を確認できます。`boot-256.log` の `exited` と `bootinfo` が同じ解像度・最終記述子数・記述子間隔を示すこと、RIP がカーネル内で停止し RSP が専用スタック内にあることもテストします。
+`target/boot-check/gop-256.png` にローダーの色見本とカーネルが描いた `Hello, CitrOS!`、解像度、最終マップの件数・間隔、`Kernel ready` が残ります。[設計・CI での判定方法](docs/console-and-boot.md)も参照してください。`boot-256.log` の `exited` と `bootinfo` が同じ解像度・最終記述子数・記述子間隔を示すこと、RIP がカーネル内で停止し RSP が専用スタック内にあることもテストします。
 
 CSV の列は UEFI のメモリ種別番号、物理開始アドレス、4 KiB 単位のページ数、属性ビットです。種別 7 が通常メモリ（`EfiConventionalMemory`）です。これは観察用の記録です。メモリ確保やファイル操作でマップが変わるため、`ExitBootServices` の直前には取得し直します。[MikanOS との違いと採用理由](docs/memory-map.md)も参照してください。
 
@@ -57,7 +62,7 @@ CSV の列は UEFI のメモリ種別番号、物理開始アドレス、4 KiB �
 
 ```sh
 cargo +stable fmt --all -- --check
-cargo +stable test --locked -p citros -p citros-boot --lib
+cargo +stable test --locked --workspace
 cargo +stable clippy --locked -p citros --target x86_64-unknown-uefi --all-features -- -D warnings
 cargo +stable clippy --locked -p citros-kernel --target x86_64-unknown-none --all-features -- -D warnings
 ./build.sh

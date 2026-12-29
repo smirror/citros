@@ -46,7 +46,7 @@ def check_console(pixels, width, height, entries, stride):
     print('QMP console after scrolling:', ' |'.join(lines))
 
 
-def capture(sock_path, png, width, height, entries, descriptor_size):
+def capture(sock_path, png, registers, width, height, entries, descriptor_size):
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(10)
         client.connect(str(sock_path))
@@ -55,6 +55,8 @@ def capture(sock_path, png, width, height, entries, descriptor_size):
             command(stream, "qmp_capabilities")
             assert command(stream, "query-status")["running"]
             regs = command(stream, "human-monitor-command", **{"command-line": "info registers"})
+            if registers:
+                registers.write_text(regs)
             ppm = Path(sock_path).with_suffix(".ppm")
             command(stream, "screendump", filename=str(ppm))
     with ppm.open("rb") as image:

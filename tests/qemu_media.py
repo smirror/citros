@@ -5,14 +5,15 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import re
+from shutil import which
 import subprocess
 
 from qemu_volume import ESP, boot, disk
 
 
 def free_bytes(volume):
-    listing = subprocess.check_output(['mtools', '-c', 'mdir', '-i', volume, '::'],
-                                      env=dict(os.environ, LC_ALL='C'))
+    mdir = ['mdir'] if which('mdir') else ['mtools', '-c', 'mdir']
+    listing = subprocess.check_output([*mdir, '-i', volume, '::'], env=dict(os.environ, LC_ALL='C'))
     return int(re.search(rb'([\d ]+) bytes free', listing)[1].replace(b' ', b''))
 
 
