@@ -50,7 +50,7 @@ def boot(out, mib, evidence):
                 time.sleep(1)
                 assert proc.poll() is None, "guest exited before Ctrl+C"
                 screen = (evidence or out) / f"gop-{mib}.png"
-                regs = capture(sock, screen, *map(int, ready.groups()[:2]))
+                regs = capture(sock, screen, *map(int, ready.groups()[:4]))
                 if evidence:
                     (evidence / f"registers-{mib}.txt").write_text(regs)
         finally:
