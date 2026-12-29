@@ -1,132 +1,75 @@
 # CitrOS
 
-CitrOS is an educational operating system written in Rust, inspired by [MikanOS](https://github.com/uchan-nos/mikanos). It's designed as a learning project for understanding bare-metal programming and UEFI application development.
+[日本語](READMEjp.md) · [Roadmap](https://github.com/smirror/citros/issues/32)
 
-## Features
+CitrOS is an educational OS written in Rust, inspired by [MikanOS](https://github.com/uchan-nos/mikanos). The goal is to run Monkey applications on real hardware. In QEMU, the x86_64 UEFI loader now places `kernel.elf` in memory, exits Boot Services and transfers control to a separate bare-metal Rust kernel.
 
-- **Bare-metal Rust**: Uses `#![no_std]` and `#![no_main]` for system-level programming  
-- **UEFI Application**: Runs as a UEFI application on x86_64 systems
-- **Minimal Dependencies**: Only uses the `uefi` crate for UEFI API access
-- **Educational Focus**: Simple, readable code for learning OS development concepts
+## Boot in QEMU
 
-## Current Status
+Install Git, Bash, [rustup](https://rustup.rs/), `qemu-system-x86_64` and mtools (Homebrew: `brew install qemu mtools`; Ubuntu: `sudo apt install qemu-system-x86 mtools`). QEMU uses software emulation (TCG), including on Apple Silicon.
 
-CitrOS is in early development (v0.1.0). The current implementation:
-
-- Initializes UEFI services
-- Displays "Hello, World from UEFI!" to console
-- Provides a foundation for future OS kernel development
-
-## Prerequisites
-
-- Rust toolchain (2024 edition)
-- UEFI target support: `rustup target add x86_64-unknown-uefi`
-- QEMU with OVMF firmware for testing (optional)
-
-## Quick Start
-
-### 1. Clone the Repository
-
-```bash
+```sh
 git clone https://github.com/smirror/citros.git
 cd citros
-```
-
-### 2. Build the Project
-
-```bash
-# Add UEFI target if not already installed
-rustup target add x86_64-unknown-uefi
-
-# Build for UEFI
-cargo build --target x86_64-unknown-uefi --release
-```
-
-### 3. Run in QEMU (Optional)
-
-If you have QEMU and OVMF firmware installed:
-
-```bash
-# Run the QEMU test script
+git submodule update --init mikanos-build
+rustup toolchain install stable --profile minimal --component rustfmt,clippy
+rustup target add --toolchain stable x86_64-unknown-uefi x86_64-unknown-none
 ./qemu_run.sh
 ```
 
-## Development
+The script builds both binaries and boots the loader without a graphical window. Wait for **`CITROS: bootinfo`** on the terminal (COM1), then press **Ctrl+C** to stop QEMU and export `target/memmap.csv`. Counts may vary:
 
-### Building
-
-```bash
-# Standard build
-cargo build
-
-# UEFI target build
-cargo build --target x86_64-unknown-uefi --release
-
-# Check code without building
-cargo check
+```text
+CITROS: loader
+CITROS: memmap entries=50 descriptor_size=48
+CITROS: ELF [0x100000,0x103000) entry=0x100000
+CITROS: GOP 800x600 stride=800 Bgr
+CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83e000,0xe84e000)
+CITROS: kernel
+CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
 ```
 
-### Code Quality
+The [loader](src/main.rs) saves the CSV, loads the ELF and draws red, green and blue bars via GOP. `exited` is logged only after `ExitBootServices` succeeds. The [kernel](kernel/src/main.rs) prints the last two lines, then halts without returning to OVMF. The launcher checks CSV rows against the earlier `memmap` count before replacing the last export. If you set `CARGO_TARGET_DIR`, look for `memmap.csv` there instead.
 
-```bash
-# Format code
-cargo fmt
+### Compare memory maps
 
-# Run linter
-cargo clippy
+`QEMU_MEMORY=512M ./qemu_run.sh` changes the emulated RAM from the default 256 MiB. Run these checks from the repository root with Python 3 (standard library only):
 
-# Run tests
-cargo test
+```sh
+# Boot at both RAM sizes and capture the guest screen, logs, registers and CSV.
+python3 tests/qemu_memmap.py --evidence target/boot-check
+# Test missing, truncated, size-inconsistent and page-misaligned kernels.
+./build.sh
+python3 tests/qemu_reject.py
 ```
 
-## Project Structure
+See `target/boot-check/gop-256.png` for the QEMU framebuffer. The test compares the resolution, final descriptor count and stride in `exited` and `bootinfo`, verifies a halted CPU in kernel code on its own stack, and checks the increase in conventional memory.
 
+The CSV contains the numeric UEFI type, physical start address, number of 4 KiB pages and attribute bits. Type 7 is `EfiConventionalMemory`. This snapshot is for inspection only: allocations and file I/O can invalidate its map key. Obtain a new map before `ExitBootServices`. See the [design notes (Japanese)](docs/memory-map.md).
+
+### What the launcher uses
+
+- [build.sh](build.sh) builds two `no_std` binaries sharing [citros-boot](boot-info/src/lib.rs). The [loader](src/main.rs) uses the `uefi` crate. The [kernel](kernel/src/main.rs) has no UEFI dependency and defines `KernelMain` with the System V AMD64 ABI.
+- [qemu_run.sh](qemu_run.sh) uses mtools to put the PE32+ loader at `/EFI/BOOT/BOOTX64.EFI` and the static ELF64 kernel at `/kernel.elf` on the same fresh FAT image (ESP). No root privileges, disk mounts or loop devices are needed to boot.
+- The pinned `mikanos-build` submodule supplies OVMF. If firmware files are missing, run `git submodule update --init mikanos-build` or use `OVMF_DIR=/path/to/firmware ./qemu_run.sh` with a matching `OVMF_CODE.fd` and `OVMF_VARS.fd` pair. QEMU reads the code as read-only and discards variable changes on exit. The launcher removes the temporary disk image after exporting the CSV.
+
+## Build and check without QEMU
+
+```sh
+cargo +stable fmt --all -- --check
+cargo +stable test --locked -p citros -p citros-boot --lib
+cargo +stable clippy --locked -p citros --target x86_64-unknown-uefi --all-features -- -D warnings
+cargo +stable clippy --locked -p citros-kernel --target x86_64-unknown-none --all-features -- -D warnings
+./build.sh
+python3 tests/boot_artifacts.py
 ```
-citros/
-├── src/
-│   └── main.rs          # Main UEFI application entry point
-├── Cargo.toml           # Project configuration
-├── README.md            # This file
-├── CLAUDE.md            # AI assistant guidance
-├── qemu_run.sh          # QEMU testing script
-└── .github/workflows/   # CI/CD workflows
-```
 
-## Architecture
-
-CitrOS is structured as a UEFI application that:
-
-1. Uses the `#[entry]` attribute for the UEFI entry point
-2. Initializes UEFI services with `uefi::helpers::init()`
-3. Outputs text using UEFI Simple Text Output Protocol
-4. Currently runs in an infinite loop (placeholder for future kernel)
-
-## Dependencies
-
-- **uefi** (v0.35.0) - Provides UEFI API bindings and helper functions
-
-## Future Development
-
-Planned features and improvements:
-
-- Memory management and paging
-- Hardware abstraction layers
-- Device drivers
-- Process and thread management
-- File system support
-- Graphics and user interface
+The staged files are under `target/esp/` (or `$CARGO_TARGET_DIR/esp/`). The test checks the EFI application format and that the kernel entry at `0x100000` points to executable bytes in a `PT_LOAD` segment. See [the linker script](kernel/kernel.ld) and [design notes (Japanese)](docs/kernel-elf.md). Building alone does not test firmware startup.
 
 ## Contributing
 
-This is an educational project. Contributions, suggestions, and learning discussions are welcome!
+Contributions and design discussions are welcome. See the [roadmap](https://github.com/smirror/citros/issues/32) for upcoming work on memory management, graphics, drivers, tasks and filesystems.
 
 ## License
 
-See [LICENSE](LICENSE) for details.
-
-## Inspiration
-
-This project is inspired by:
-- [MikanOS](https://github.com/uchan-nos/mikanos) - Educational OS development
-- Various Rust bare-metal programming resources
-- UEFI specification and development guides
+See [LICENSE](LICENSE).
