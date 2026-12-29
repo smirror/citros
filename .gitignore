@@ -78,3 +78,9 @@ Cargo.lock
 # Large binary files (OS images)
 disk.img
 *.img
+
+# Pi: share project settings and model definitions only.
+**/.pi/*
+!**/.pi/settings.json
+!**/.pi/models.json
+**/.pi/*/
