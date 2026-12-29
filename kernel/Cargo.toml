@@ -1,0 +1,14 @@
+[package]
+name = "citros-kernel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The bare-metal entry point supplies its own panic handler, not a host test harness.
+[[bin]]
+name = "citros-kernel"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+citros-boot = { path = "../boot-info" }

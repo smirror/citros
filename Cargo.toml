@@ -1,3 +1,7 @@
+[workspace]
+members = ["boot-info", "kernel"]
+resolver = "3"
+
 [package]
 name = "citros"
 version = "0.2.1"
@@ -6,9 +10,15 @@ edition = "2024"
 [[bin]]
 name = "citros"
 path = "src/main.rs"
+test = false
 
 [dependencies]
-# no_std環境なので、標準ライブラリは使用しない
+citros-boot = { path = "boot-info" }
+elf = { version = "0.8.0", default-features = false }
+uefi-raw = "0.18.0"
+
+[target.'cfg(target_os = "uefi")'.dependencies]
+uefi = { version = "0.42.0", features = ["alloc", "global_allocator"] }
 
 [profile.release]
 panic = "abort"

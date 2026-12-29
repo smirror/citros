@@ -1,132 +1,75 @@
 # CitrOS
 
-CitrOSは、[MikanOS](https://github.com/uchan-nos/mikanos)にインスパイアされたRust言語で書かれた教育用オペレーティングシステムです。ベアメタルプログラミングとUEFIアプリケーション開発の理解を目的とした学習プロジェクトとして設計されています。
+[English](README.md) · [ロードマップ](https://github.com/smirror/citros/issues/32)
 
-## 特徴
+CitrOS は [MikanOS](https://github.com/uchan-nos/mikanos) を参考に Rust で開発している教育用 OS です。最終目標は実機で Monkey 製のアプリを動かすことです。現在は QEMU で x86_64 向け UEFI ローダーが `kernel.elf` をメモリに配置し、Boot Services 終了後に独立した Rust カーネルを起動します。
 
-- **ベアメタルRust**: システムレベルプログラミングのために`#![no_std]`と`#![no_main]`を使用
-- **UEFIアプリケーション**: x86_64システム上でUEFIアプリケーションとして動作
-- **最小限の依存関係**: UEFI APIアクセスのために`uefi`クレートのみを使用
-- **教育重視**: OS開発コンセプトを学ぶためのシンプルで読みやすいコード
+## QEMU で起動する
 
-## 現在のステータス
+Git、Bash、[rustup](https://rustup.rs/)、`qemu-system-x86_64`、mtools を用意します。QEMU と mtools は Homebrew なら `brew install qemu mtools`、Ubuntu なら `sudo apt install qemu-system-x86 mtools` で導入できます。Apple Silicon でも動くように、CPU は QEMU のソフトウェアエミュレーション（TCG）で動かします。
 
-CitrOSは開発初期段階（v0.1.0）です。現在の実装は以下の通りです：
-
-- UEFIサービスの初期化
-- コンソールに「Hello, World from UEFI!」を表示  
-- 将来のOSカーネル開発のための基盤を提供
-
-## 前提条件
-
-- Rustツールチェーン（2024エディション）
-- UEFIターゲットサポート: `rustup target add x86_64-unknown-uefi`
-- テスト用QEMU with OVMFファームウェア（オプション）
-
-## クイックスタート
-
-### 1. リポジトリのクローン
-
-```bash
+```sh
 git clone https://github.com/smirror/citros.git
 cd citros
-```
-
-### 2. プロジェクトのビルド
-
-```bash
-# UEFIターゲットの追加（まだインストールされていない場合）
-rustup target add x86_64-unknown-uefi
-
-# UEFI用ビルド
-cargo build --target x86_64-unknown-uefi --release
-```
-
-### 3. QEMUでの実行（オプション）
-
-QEMUとOVMFファームウェアがインストールされている場合：
-
-```bash
-# QEMUテストスクリプトの実行
+git submodule update --init mikanos-build
+rustup toolchain install stable --profile minimal --component rustfmt,clippy
+rustup target add --toolchain stable x86_64-unknown-uefi x86_64-unknown-none
 ./qemu_run.sh
 ```
 
-## 開発
+スクリプトがローダーとカーネルをビルドし、ウィンドウなしで QEMU を起動します。ターミナルのシリアル出力（COM1）で **`CITROS: bootinfo` まで** 確認したら、**Ctrl+C** で QEMU を終了します。数値は環境によって変わります。
 
-### ビルド
-
-```bash
-# 標準ビルド
-cargo build
-
-# UEFIターゲットビルド
-cargo build --target x86_64-unknown-uefi --release
-
-# ビルドせずにコードチェック
-cargo check
+```text
+CITROS: loader
+CITROS: memmap entries=50 descriptor_size=48
+CITROS: ELF [0x100000,0x103000) entry=0x100000
+CITROS: GOP 800x600 stride=800 Bgr
+CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83e000,0xe84e000)
+CITROS: kernel
+CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
 ```
 
-### コード品質
+[ローダー](src/main.rs)が CSV を保存し、ELF を配置して GOP の画面に赤・緑・青を描きます。`exited` は `ExitBootServices` 成功後の記録です。最後の2行は[カーネル](kernel/src/main.rs)自身が出力し、ファームウェアには戻らず `hlt` で待機します。QEMU 終了後、スクリプトが CSV の行数を最初の `memmap` と照合し、`target/memmap.csv` を更新します。`CARGO_TARGET_DIR` を指定した場合はその直下に出力します。
 
-```bash
-# コードフォーマット
-cargo fmt
+### メモリマップを比較する
 
-# リンター実行
-cargo clippy
+`QEMU_MEMORY=512M ./qemu_run.sh` で既定の 256 MiB からメモリを増やせます。以下はリポジトリ直下で実行します。Python 3 の標準ライブラリだけを使用します。
 
-# テスト実行
-cargo test
+```sh
+# 2つのメモリ量で通常起動。画面・ログ・レジスタ・CSV を保存
+python3 tests/qemu_memmap.py --evidence target/boot-check
+# 一時ディスクでカーネルの欠落・切り詰め・サイズ矛盾・ページ内位置の不一致を検査
+./build.sh
+python3 tests/qemu_reject.py
 ```
 
-## プロジェクト構造
+`target/boot-check/gop-256.png` で仮想画面の色見本を確認できます。`boot-256.log` の `exited` と `bootinfo` が同じ解像度・最終記述子数・記述子間隔を示すこと、RIP がカーネル内で停止し RSP が専用スタック内にあることもテストします。
 
+CSV の列は UEFI のメモリ種別番号、物理開始アドレス、4 KiB 単位のページ数、属性ビットです。種別 7 が通常メモリ（`EfiConventionalMemory`）です。これは観察用の記録です。メモリ確保やファイル操作でマップが変わるため、`ExitBootServices` の直前には取得し直します。[MikanOS との違いと採用理由](docs/memory-map.md)も参照してください。
+
+### 起動に使うもの
+
+- [build.sh](build.sh) は2つの `no_std` 実行ファイルと共有の [citros-boot](boot-info/src/lib.rs) をビルドします。`uefi` クレートを使うのは[ローダー](src/main.rs)だけです。[カーネル](kernel/src/main.rs)の入口は System V AMD64 ABI の `KernelMain` です。
+- [qemu_run.sh](qemu_run.sh) は mtools で一時的な FAT イメージ（ESP）を作り、`/EFI/BOOT/BOOTX64.EFI` に PE32+ ローダーを、`/kernel.elf` に静的リンクした ELF64 カーネルを配置します。起動に管理者権限、マウント、ループデバイスは不要です。
+- UEFI ファームウェア（OVMF）は、リポジトリで版を固定した `mikanos-build` サブモジュールから読み込みます。不足している場合は `git submodule update --init mikanos-build` を実行してください。手元の `OVMF_CODE.fd` と `OVMF_VARS.fd` のペアを使う場合は `OVMF_DIR=/path/to/firmware ./qemu_run.sh` と指定します。コードは読み取り専用で、変数への書き込みは終了時に破棄します。CSV の取り出し後に一時イメージを削除します。
+
+## QEMU を使わずにビルド・検査する
+
+```sh
+cargo +stable fmt --all -- --check
+cargo +stable test --locked -p citros -p citros-boot --lib
+cargo +stable clippy --locked -p citros --target x86_64-unknown-uefi --all-features -- -D warnings
+cargo +stable clippy --locked -p citros-kernel --target x86_64-unknown-none --all-features -- -D warnings
+./build.sh
+python3 tests/boot_artifacts.py
 ```
-citros/
-├── src/
-│   └── main.rs          # メインUEFIアプリケーションエントリーポイント
-├── Cargo.toml           # プロジェクト設定
-├── README.md            # このファイル
-├── CLAUDE.md            # AIアシスタント向けガイダンス
-├── qemu_run.sh          # QEMUテストスクリプト
-└── .github/workflows/   # CI/CDワークフロー
-```
 
-## アーキテクチャ
-
-CitrOSは以下の動作をするUEFIアプリケーションとして構成されています：
-
-1. UEFIエントリーポイントに`#[entry]`属性を使用
-2. `uefi::helpers::init()`でUEFIサービスを初期化
-3. UEFIシンプルテキスト出力プロトコルを使用してテキストを出力
-4. 現在は無限ループで動作（将来のカーネル用プレースホルダー）
-
-## 依存関係
-
-- **uefi** (v0.35.0) - UEFI APIバインディングとヘルパー関数を提供
-
-## 今後の開発
-
-計画されている機能と改善：
-
-- メモリ管理とページング
-- ハードウェア抽象化レイヤー
-- デバイスドライバー
-- プロセスとスレッド管理
-- ファイルシステムサポート
-- グラフィックスとユーザーインターフェース
+出力先は `target/esp/`（`CARGO_TARGET_DIR` 指定時はその直下の `esp/`）です。テストは EFI アプリの形式と、カーネルの入口 `0x100000` が実行可能な `PT_LOAD` の命令を指すことを確認します。アドレスの決め方は[リンカスクリプト](kernel/kernel.ld)と[設計メモ](docs/kernel-elf.md)を参照してください。ビルドだけでは UEFI からの起動は確認できません。
 
 ## 貢献
 
-これは教育プロジェクトです。貢献、提案、学習に関する議論を歓迎します！
+実装や設計の議論を歓迎します。メモリ管理、画面描画、ドライバ、タスク、ファイルシステムなどの開発予定は[ロードマップ](https://github.com/smirror/citros/issues/32)を参照してください。
 
 ## ライセンス
 
-詳細は[LICENSE](LICENSE)を参照してください。
-
-## インスピレーション
-
-このプロジェクトは以下からインスピレーションを受けています：
-- [MikanOS](https://github.com/uchan-nos/mikanos) - 教育用OS開発
-- 様々なRustベアメタルプログラミングリソース
-- UEFI仕様と開発ガイド
+[LICENSE](LICENSE) を参照してください。
