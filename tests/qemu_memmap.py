@@ -22,7 +22,7 @@ EXITED = re.compile(rb"CITROS: exited " + METRICS + rb" stack=\[(0x[\da-f]+),(0x
 READY = re.compile(rb"CITROS: kernel\r?\nCITROS: bootinfo " + METRICS + rb" map=(0x[\da-f]+)\r?\n")
 
 
-def boot(out, mib, evidence):
+def boot(out, mib, evidence, timeout=240):
     sock = out / f"qmp-{mib}"
     env = dict(os.environ, CARGO_TARGET_DIR=str(out), QEMU_MEMORY=f"{mib}M", QMP_SOCKET=str(sock))
     with subprocess.Popen(
@@ -32,7 +32,7 @@ def boot(out, mib, evidence):
         log = bytearray()
         try:
             # Includes a cold cross-build and software CPU emulation on arm64.
-            deadline = time.monotonic() + 240
+            deadline = time.monotonic() + timeout
             with selectors.DefaultSelector() as sel:
                 sel.register(proc.stdout, selectors.EVENT_READ)
                 while time.monotonic() < deadline:
@@ -44,27 +44,30 @@ def boot(out, mib, evidence):
                     log.extend(chunk)
                     if READY.search(log) or b"panic" in log or b"failed:" in log:
                         break
+                else:
+                    raise TimeoutError(f"{mib} MiB: kernel did not start within {timeout}s")
             ready = READY.search(log)
             if ready:
                 # Leave QEMU running after the marker. A reset exits -no-reboot.
                 time.sleep(1)
                 assert proc.poll() is None, "guest exited before Ctrl+C"
                 screen = (evidence or out) / f"gop-{mib}.png"
-                regs = capture(sock, screen, *map(int, ready.groups()[:2]))
-                if evidence:
-                    (evidence / f"registers-{mib}.txt").write_text(regs)
+                registers = evidence / f"registers-{mib}.txt" if evidence else None
+                regs = capture(sock, screen, registers, *map(int, ready.groups()[:4]))
         finally:
             # Same exit path as Ctrl+C in the terminal, including CSV extraction.
-            if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGINT)
             try:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGINT)
                 log.extend(proc.communicate(timeout=10)[0])
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
+                log.extend(proc.communicate()[0])
                 raise
-
-    if evidence:
-        (evidence / f"boot-{mib}.log").write_bytes(log)
+            finally:
+                # Also retain the partial output on timeout or a failed QMP check.
+                if evidence:
+                    (evidence / f"boot-{mib}.log").write_bytes(log)
     if proc.returncode or not ready or log.count(b"CITROS: loader\r\n") != 1:
         raise RuntimeError(log.decode(errors="replace"))
     exited = EXITED.search(log, 0, ready.start())
