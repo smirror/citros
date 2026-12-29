@@ -140,7 +140,8 @@ mod tests {
         assert_eq!(rgb(1, 24), INK);
         assert_eq!(rgb(4, 24), PAPER);
         assert_eq!(rgb(1, 0), [0xaa; 3]);
-        for row in pixels.chunks_exact(STRIDE * 4) {
+        let (rows, _) = pixels.as_chunks::<{ STRIDE * 4 }>();
+        for row in rows {
             assert!(row[24 * 4..].iter().all(|&b| b == 0xaa));
         }
     }
