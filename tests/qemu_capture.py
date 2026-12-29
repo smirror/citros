@@ -59,6 +59,12 @@ def capture(sock_path, png, registers, width, height, entries, descriptor_size):
                 registers.write_text(regs)
             ppm = Path(sock_path).with_suffix(".ppm")
             command(stream, "screendump", filename=str(ppm))
+    pixels = save_screen(ppm, png, width, height)
+    check_desktop(pixels, width, height, entries, descriptor_size)
+    return regs
+
+
+def save_screen(ppm, png, width, height):
     with ppm.open("rb") as image:
         assert image.readline().strip() == b"P6"
         assert list(map(int, image.readline().split())) == [width, height]
@@ -73,6 +79,10 @@ def capture(sock_path, png, registers, width, height, entries, descriptor_size):
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     png.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return pixels
+
+
+def check_desktop(pixels, width, height, entries, descriptor_size):
     for x, color in zip([width // 6, width // 2, width * 5 // 6],
                         [b"\xff\0\0", b"\0\xff\0", b"\0\0\xff"]):
         for y in [0, height // 2, height - 1]:
@@ -80,4 +90,3 @@ def capture(sock_path, png, registers, width, height, entries, descriptor_size):
             assert pixels[index:index+3] == color, (x, y, pixels[index:index+3])
     print(f"QMP screendump {width}x{height}: red, green, blue verified in 3 rows")
     check_console(pixels, width, height, entries, descriptor_size)
-    return regs

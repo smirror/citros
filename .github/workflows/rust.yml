@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +50,10 @@ jobs:
         timeout-minutes: 4
         run: python3 -u tests/qemu_media.py --evidence target/boot-check 2>&1 | tee target/boot-check/media.txt
         shell: bash
+      - name: Verify exceptions, PCI and live HID polling vs MSI wakeups
+        timeout-minutes: 9
+        run: python3 -u tests/qemu_input.py --evidence target/boot-check/input 2>&1 | tee target/boot-check/input.txt
+        shell: bash
       - name: Verify original firmware is unchanged
         if: always() && hashFiles('mikanos-build/devenv/OVMF_CODE.fd') != ''
         run: sha256sum -c "$RUNNER_TEMP/firmware.sha256"
@@ -63,5 +67,12 @@ jobs:
             target/boot-check/*.png
             target/boot-check/*.csv
             target/boot-check/*.txt
+            target/boot-check/input/*/*.json
+            target/boot-check/input/*/*.log
+            target/boot-check/input/*/*.regs
+            target/boot-check/input/*/*.wait
+            target/boot-check/input/*/*.png
+            target/boot-check/input/*/reports.txt
+            target/boot-check/input/fault/fault-opcodes.txt
           if-no-files-found: ignore
           retention-days: 7

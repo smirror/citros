@@ -26,6 +26,6 @@
 
 ## 回帰を検知する場所
 
-`.github/workflows/rust.yml` は PR と `main` への push で実行する。両ターゲットのビルド・ホストテスト後、gitlink 固定の `mikanos-build` だけを初期化して TCG で起動する。正常系には通常ランチャーを使う。`scripts/finish_boot.sh` は各起動のログで `loader` → `exited` → `kernel` → `bootinfo` の順序を判定する。異常系ではこの同じ判定が失敗し、さらに各ケース固有の拒否理由が一致したときだけテストが成功する。タイムアウトや QEMU の起動失敗は、期待した ELF 拒否の代わりにならない。
+`.github/workflows/rust.yml` は PR と `main` への push で実行する。両ターゲットのビルド・ホストテスト後、gitlink 固定の `mikanos-build` だけを初期化して TCG で起動する。正常系には通常ランチャーを使う。`scripts/finish_boot.sh` は各起動のログで `loader` → `exited` → `kernel` → `bootinfo` → `idle` または `mouse ready` の順序を判定する。`bootinfo` 後の例外停止を成功としない。[USB 入力と例外の試験](usb-mouse.md)は別途、通常版・試験版を区別して判定する。異常系ではこの同じ判定が失敗し、さらに各ケース固有の拒否理由が一致したときだけテストが成功する。タイムアウトや QEMU の起動失敗は、期待した ELF 拒否の代わりにならない。
 
 正常系のゲスト待ちはビルド込み240秒、試験用 FAT は各120秒を上限とする。終了時に QEMU を停止し、応答しなければ強制終了する。テスト失敗時も取得済みのログや画像を `target/boot-check/` に残し、Actions の `boot-check-<SHA>` に7日間保存する。PR では Actions の SHA はテストしたマージ版を指すため、実行の head SHA と併せて確認する。実機での表示、電源再投入、機種固有の挙動の検証は #46 で行う。

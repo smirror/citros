@@ -24,7 +24,8 @@ READY = re.compile(rb"CITROS: kernel\r?\nCITROS: bootinfo " + METRICS + rb" map=
 
 def boot(out, mib, evidence, timeout=240):
     sock = out / f"qmp-{mib}"
-    env = dict(os.environ, CARGO_TARGET_DIR=str(out), QEMU_MEMORY=f"{mib}M", QMP_SOCKET=str(sock))
+    env = dict(os.environ, CARGO_TARGET_DIR=str(out), QEMU_MEMORY=f"{mib}M", QMP_SOCKET=str(sock),
+               QEMU_USB='none', QEMU_WINDOW='0')
     with subprocess.Popen(
         ["./qemu_run.sh"], cwd=ROOT, env=env, start_new_session=True,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -42,7 +43,8 @@ def boot(out, mib, evidence, timeout=240):
                     if not chunk:
                         break
                     log.extend(chunk)
-                    if READY.search(log) or b"panic" in log or b"failed:" in log:
+                    if any(marker in log for marker in (b'CITROS: no supported xhci; idle',
+                                                        b'panic', b'failed:', b'CITROS: exception')):
                         break
                 else:
                     raise TimeoutError(f"{mib} MiB: kernel did not start within {timeout}s")
@@ -80,6 +82,8 @@ def boot(out, mib, evidence, timeout=240):
     assert placed and tuple(int(n, 16) for n in placed.groups()) == expected
     rip = int(re.search(r"RIP=([\da-fA-F]+)", regs)[1], 16)
     rsp = int(re.search(r"RSP=([\da-fA-F]+)", regs)[1], 16)
+    assert b'CITROS: no supported xhci; idle' in log and b'CITROS: exception' not in log
+    assert not int(re.search(r'RFL=([\da-fA-F]+)', regs)[1], 16) & 0x200
     assert "HLT=1" in regs and any(rip in code for code in executable), regs
     assert rsp in stack, regs
     print(f"RIP={rip:#x} halted in kernel, RSP={rsp:#x} in dedicated stack")

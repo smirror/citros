@@ -17,19 +17,30 @@ rustup target add --toolchain stable x86_64-unknown-uefi x86_64-unknown-none
 ./qemu_run.sh
 ```
 
-The script builds both binaries and boots the loader without a graphical window. Wait for **`CITROS: bootinfo`** on the terminal (COM1), then press **Ctrl+C** to stop QEMU and export `target/memmap.csv`. Counts may vary:
+The script builds both binaries and boots the loader without a graphical window. Wait for **`no supported xhci; idle`** after `CITROS: bootinfo` on the terminal (COM1), then press **Ctrl+C** to stop QEMU and export `target/memmap.csv`. Counts may vary:
 
 ```text
 CITROS: loader
 CITROS: memmap entries=50 descriptor_size=48
-CITROS: ELF [0x100000,0x104000) entry=0x100000
+CITROS: ELF [0x100000,0x10f000) entry=0x100000
 CITROS: GOP 800x600 stride=800 Bgr
 CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83e000,0xe84e000)
 CITROS: kernel
 CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
 ```
 
-The [loader](src/main.rs) attempts a new CSV snapshot, loads the ELF and draws red, green and blue bars via GOP. `exited` is logged only after `ExitBootServices` succeeds. The [kernel](kernel/src/main.rs) prints the last two lines, then halts without returning to OVMF. The launcher checks CSV rows against the earlier `memmap` count before replacing the last export. If you set `CARGO_TARGET_DIR`, look for `memmap.csv` there instead.
+The [loader](src/main.rs) attempts a new CSV snapshot, loads the ELF and draws red, green and blue bars via GOP. `exited` is logged only after `ExitBootServices` succeeds. The [kernel](kernel/src/main.rs) prints the last two lines of this excerpt, installs its interrupt table and scans PCI. With no xHCI controller it halts without returning to OVMF. The launcher checks CSV rows against the earlier `memmap` count before replacing the last export. If you set `CARGO_TARGET_DIR`, look for `memmap.csv` there instead.
+
+### USB mouse and exception tests
+
+Use `QEMU_USB=xhci ./qemu_run.sh` for the controller alone or `QEMU_USB=mouse ./qemu_run.sh` for a virtual USB mouse. Add `QEMU_WINDOW=1` for a window if supported. No host USB passthrough is needed.
+
+```bash
+./build.sh
+python3 tests/qemu_input.py --evidence target/input-check
+```
+
+The headless test boots dedicated fault and polling builds outside the normal ESP. Compare live QMP inputs, reports, screenshots and CPU state in `poll/` and `irq/`. [Design and verification notes (Japanese)](docs/usb-mouse.md).
 
 ### Compare memory maps
 
