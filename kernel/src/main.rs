@@ -7,6 +7,10 @@ use core::arch::asm;
 use core::fmt::Write;
 use core::panic::PanicInfo;
 
+mod interrupts;
+mod platform;
+mod xhci;
+
 const _: KernelEntry = KernelMain;
 
 #[unsafe(no_mangle)]
@@ -35,6 +39,18 @@ pub extern "sysv64" fn KernelMain(info: &'static mut BootInfo) -> ! {
         info.memory_map.descriptor_size,
         info.memory_map.base.addr(),
     ));
+    // SAFETY: first entry on the BSP, CLI and the dedicated stack are set by the loader.
+    unsafe { interrupts::init() };
+    serial::write(b"CITROS: idt ready\r\n");
+    #[cfg(feature = "fault-probe")]
+    interrupts::probe();
+    if let Some((address, base)) = platform::controller() {
+        if let Err(reason) = xhci::run(info, address, base) {
+            serial::print(format_args!("CITROS: xhci failed: {reason}\r\n"));
+        }
+    } else {
+        serial::write(b"CITROS: no supported xhci; idle\r\n");
+    }
     halt()
 }
 
@@ -45,6 +61,6 @@ fn panic(_: &PanicInfo) -> ! {
 }
 
 fn halt() -> ! {
-    // SAFETY: the kernel runs at CPL 0. There is no kernel interrupt table yet.
+    // SAFETY: permanent stop at CPL 0, not the interruptible input wait.
     unsafe { asm!("cli", "2:", "hlt", "jmp 2b", options(noreturn, nostack)) }
 }

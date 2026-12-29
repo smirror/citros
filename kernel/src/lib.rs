@@ -1,7 +1,13 @@
 //! Small text console for the interval before the kernel has an allocator.
 #![no_std]
 
+pub mod dma;
 mod font;
+pub mod hid;
+pub mod notifications;
+pub mod pci;
+pub mod pointer;
+pub mod ring;
 
 use citros_boot::FrameBuffer;
 use core::fmt::{self, Write};

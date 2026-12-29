@@ -55,10 +55,10 @@ def boot(volume, name, evidence, *, readonly=False, reject=False):
                         raise RuntimeError(f'{name}: premature QEMU exit')
                     log.extend(chunk)
                     if any(marker in log for marker in (b'CITROS: panic', b'CITROS: kernel panic',
-                                                        b'CITROS: exit failed:')):
+                                                        b'CITROS: exit failed:', b'CITROS: exception')):
                         raise RuntimeError(f'{name}: guest failure')
                     if log.endswith(b'\n') and (b'CITROS: loader failed:' in log or
-                                                 b'CITROS: bootinfo ' in log):
+                                                 b'CITROS: no supported xhci; idle' in log):
                         break
                 else:
                     raise TimeoutError(name)

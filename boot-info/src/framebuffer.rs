@@ -37,7 +37,7 @@ pub struct FrameBuffer {
 
 impl FrameBuffer {
     /// # Safety
-    /// `base` must remain mapped and exclusively writable for `byte_len` bytes
+    /// `base` must remain mapped, readable and exclusively writable for `byte_len` bytes
     /// for the lifetime of this object. The display mode must not change.
     pub unsafe fn new(
         base: *mut u8,
@@ -78,6 +78,19 @@ impl FrameBuffer {
     }
     pub fn region(&self) -> (*mut u8, usize) {
         (self.base, self.byte_len)
+    }
+
+    pub fn get(&self, x: usize, y: usize) -> Option<[u8; 3]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let offset = (y * self.stride + x) * 4;
+        // SAFETY: same mapped extent and one-byte alignment as put.
+        let [a, g, b, _] = unsafe { self.base.add(offset).cast::<[u8; 4]>().read_volatile() };
+        Some(match self.format {
+            PixelFormat::Rgb => [a, g, b],
+            PixelFormat::Bgr => [b, g, a],
+        })
     }
 
     pub fn put(&mut self, x: usize, y: usize, [r, g, b]: [u8; 3]) -> Result<(), FrameError> {

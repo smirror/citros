@@ -15,8 +15,11 @@ if ! awk '
     /^CITROS: bootinfo [0-9]+x[0-9]+ entries=[1-9][0-9]* stride=[0-9]+ map=0x[0-9a-f]+\r$/ {
         if (state != 3) exit 1; state = 4
     }
-    /^CITROS: .*(failed:|panic)/ { exit 1 }
-    END { if (state != 4) exit 1 }
+    /^CITROS: (no supported xhci; idle|no mouse; idle|mouse ready (poll|irq) x=[0-9]+ y=[0-9]+)\r$/ {
+        if (state != 4) exit 1; state = 5
+    }
+    /^CITROS: .*(failed:|panic|exception |fatal stop)/ { exit 1 }
+    END { if (state != 5) exit 1 }
 ' "$log"; then
     echo 'Kernel handoff incomplete. CSV not exported.' >&2
     exit 1
