@@ -21,9 +21,15 @@ def variant(feature):
     # Never stage probe builds in the normal ESP.
     with tempfile.TemporaryDirectory(prefix='citros-variant-') as tmp:
         target = 'x86_64-unknown-none'
+        # Match boot_bundle.py: a different ELF size can change the displayed page counts.
+        env = dict(os.environ, CARGO_TARGET_DIR=tmp)
+        for key in list(env):
+            if key == 'RUSTFLAGS' or (key.startswith('CARGO_') and key.endswith('_RUSTFLAGS')):
+                del env[key]
+        env.pop('CARGO_BUILD_BUILD_DIR', None)
         subprocess.run(['cargo', '+stable', 'build', '--locked', '--release', '-p',
                         'citros-kernel', '--target', target, '--target-dir', tmp,
-                        '--features', feature], cwd=ROOT, check=True)
+                        '--features', feature], cwd=ROOT, env=env, check=True)
         return (Path(tmp) / target / 'release/citros-kernel').read_bytes()
 
 

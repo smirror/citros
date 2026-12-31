@@ -22,6 +22,15 @@ impl<const N: usize> Layers<N> {
         self.bounds[id]
     }
 
+    /// Hit testing follows the same visible stack as compositing.
+    pub(crate) fn front_to_back(&self) -> impl Iterator<Item = usize> + '_ {
+        self.order
+            .iter()
+            .rev()
+            .copied()
+            .filter(|&id| self.visible[id])
+    }
+
     pub fn set_visible(&mut self, id: usize, visible: bool) -> Rect {
         if self.visible[id] == visible {
             return Rect::new(0, 0, 0, 0);
@@ -66,9 +75,9 @@ impl<const N: usize> Layers<N> {
         };
         for y in area.y..area.y + area.height {
             for x in area.x..area.x + area.width {
-                let color = self.order.iter().rev().find_map(|&id| {
+                let color = self.front_to_back().find_map(|id| {
                     let r = self.bounds[id];
-                    if self.visible[id] && r.contains(x, y) {
+                    if r.contains(x, y) {
                         sample(id, x - r.x, y - r.y)
                     } else {
                         None

@@ -48,7 +48,7 @@ QEMU boots the same EFI and ELF with COM1 and with `-serial none`. For each gues
 
 ### Display layers
 
-The kernel recomposes damaged rectangles from the loader's color bars, diagnostic text and transparent cursor without a full-screen copy or heap allocation. See [layer design and verification (Japanese)](docs/layers.md).
+Run `QEMU_USB=mouse QEMU_WINDOW=1 ./qemu_run.sh` to try the two overlapping windows below the diagnostics. Left-click the exposed part of Notes or Palette to bring it forward. Drag its title bar to move it and release to stop. The kernel repaints damaged rectangles without a full-screen copy or heap allocation. See [layer design and verification (Japanese)](docs/layers.md).
 
 ### USB mouse and exception tests
 

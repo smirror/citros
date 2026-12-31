@@ -68,6 +68,15 @@ jobs:
           CARGO_TARGET_DIR=target/boot-check/bundle python3 -u tests/qemu_input.py --evidence target/boot-check/input 2>&1 | tee target/boot-check/input.txt
           python3 scripts/boot_bundle.py --verify --output target/boot-check/bundle
         shell: bash
+      - name: Verify window focus, dragging and restoration with polling and MSI
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          # Bash pipefail preserves test failures through tee. Check the pair even on failure.
+          status=0
+          CARGO_TARGET_DIR=target/boot-check/bundle python3 -u tests/qemu_windows.py --evidence target/boot-check/windows 2>&1 | tee target/boot-check/windows.txt || status=$?
+          python3 scripts/boot_bundle.py --verify --output target/boot-check/bundle
+          exit "$status"
       - name: Verify original firmware is unchanged
         if: always() && hashFiles('mikanos-build/devenv/OVMF_CODE.fd') != ''
         run: sha256sum -c "$RUNNER_TEMP/firmware.sha256"
@@ -91,5 +100,14 @@ jobs:
             target/boot-check/input/*/*.png
             target/boot-check/input/*/reports.txt
             target/boot-check/input/*/fault-opcodes.txt
+            target/boot-check/windows/*/launch.json
+            target/boot-check/windows/*/expected.json
+            target/boot-check/windows/*/inputs.json
+            target/boot-check/windows/*/reports.txt
+            target/boot-check/windows/*/serial.log
+            target/boot-check/windows/*/qemu.log
+            target/boot-check/windows/*/*.png
+            target/boot-check/windows/*/*.regs
+            target/boot-check/windows/*/*.wait
           if-no-files-found: ignore
           retention-days: 7
