@@ -144,7 +144,8 @@ def run(guest, mode):
                 check_frame(initial, background, ROUTE[0])
             check_frame(image, background, state)
     log = guest.serial.read_text(errors='replace')
-    assert log.count('CITROS: mouse n=') == len(inputs)
+    assert len(ROUTE) == len(states) == 27, 'expected 27 distinct window snapshots'
+    assert log.count('CITROS: mouse n=') == len(inputs) == 58, 'expected 58 inputs and reports'
     sequences = re.findall(r'irq seq=(\d+) merged=(\d+)', log)
     if irq:
         assert 'MSI apic=0 vector=64' in log
