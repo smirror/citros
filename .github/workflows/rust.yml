@@ -23,6 +23,11 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable test --locked --workspace
+      - name: Reject swapped memory counts and incorrect run sequences
+        shell: bash
+        run: |
+          mkdir -p target/boot-check
+          python3 tests/test_screen.py 2>&1 | tee target/boot-check/panel-tests.txt
       - run: rustup target add --toolchain stable x86_64-unknown-uefi x86_64-unknown-none
       - run: cargo +stable clippy --locked -p citros --target x86_64-unknown-uefi --all-features -- -D warnings
       - run: cargo +stable clippy --locked -p citros-kernel --target x86_64-unknown-none --all-features -- -D warnings
@@ -42,6 +47,13 @@ jobs:
           mkdir -p target/boot-check
           python3 -u tests/qemu_memmap.py --evidence target/boot-check 2>&1 | tee target/boot-check/handoff.txt
         shell: bash
+      - name: Compare each panel with its live QMP memory map, with and without COM1
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          python3 scripts/boot_bundle.py --output target/boot-check/bundle
+          CARGO_TARGET_DIR=target/boot-check/bundle python3 -u tests/qemu_screen.py --evidence target/boot-check/screen 2>&1 | tee target/boot-check/display.txt
+          python3 scripts/boot_bundle.py --verify --output target/boot-check/bundle
       - name: Require boot failure for missing and invalid kernels
         timeout-minutes: 4
         run: python3 -u tests/qemu_reject.py --evidence target/boot-check 2>&1 | tee target/boot-check/rejection.txt
@@ -50,9 +62,11 @@ jobs:
         timeout-minutes: 4
         run: python3 -u tests/qemu_media.py --evidence target/boot-check 2>&1 | tee target/boot-check/media.txt
         shell: bash
-      - name: Verify exceptions, PCI and live HID polling vs MSI wakeups
-        timeout-minutes: 9
-        run: python3 -u tests/qemu_input.py --evidence target/boot-check/input 2>&1 | tee target/boot-check/input.txt
+      - name: Verify isolated heap exhaustion, exceptions, PCI and HID polling vs MSI
+        timeout-minutes: 10
+        run: |
+          CARGO_TARGET_DIR=target/boot-check/bundle python3 -u tests/qemu_input.py --evidence target/boot-check/input 2>&1 | tee target/boot-check/input.txt
+          python3 scripts/boot_bundle.py --verify --output target/boot-check/bundle
         shell: bash
       - name: Verify original firmware is unchanged
         if: always() && hashFiles('mikanos-build/devenv/OVMF_CODE.fd') != ''
@@ -67,12 +81,15 @@ jobs:
             target/boot-check/*.png
             target/boot-check/*.csv
             target/boot-check/*.txt
+            target/boot-check/gop-*.json
+            target/boot-check/bundle/manifest.json
+            target/boot-check/screen/*/*
             target/boot-check/input/*/*.json
             target/boot-check/input/*/*.log
             target/boot-check/input/*/*.regs
             target/boot-check/input/*/*.wait
             target/boot-check/input/*/*.png
             target/boot-check/input/*/reports.txt
-            target/boot-check/input/fault/fault-opcodes.txt
+            target/boot-check/input/*/fault-opcodes.txt
           if-no-files-found: ignore
           retention-days: 7

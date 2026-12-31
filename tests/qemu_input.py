@@ -13,6 +13,7 @@ import time
 import json
 
 from qemu_capture import command, check_desktop, save_screen
+from memory_checks import check_memory
 from qemu_volume import ROOT, ESP, OVMF, disk
 
 
@@ -72,17 +73,19 @@ class Guest:
 
 
 @contextmanager
-def launch(directory, image, devices=()):
+def launch(directory, image, devices=(), *, serial=True):
     directory = directory.resolve()
     directory.mkdir(exist_ok=True, parents=True)
     (directory / 'launch.json').write_text(json.dumps({
-        'devices': devices, 'kernel_sha256': sha256(image).hexdigest(),
+        'devices': devices, 'serial': 'file:serial.log' if serial else 'none',
+        'kernel_sha256': sha256(image).hexdigest(),
         'loader_sha256': sha256((ESP / 'EFI/BOOT/BOOTX64.EFI').read_bytes()).hexdigest(),
     }, indent=2))
     with disk(image) as volume, (directory / 'qemu.log').open('wb') as output:
         work = volume.parent
         cmd = ['qemu-system-x86_64', '-accel', 'tcg', '-m', '256M', '-nic', 'none',
-               '-display', 'none', '-no-reboot', '-monitor', 'none', '-serial', 'file:serial.log',
+               '-display', 'none', '-no-reboot', '-monitor', 'none',
+               '-serial', 'file:serial.log' if serial else 'none',
                '-qmp', 'unix:qmp,server=on,wait=off',
                '-drive', f'if=pflash,format=raw,readonly=on,file={OVMF}/OVMF_CODE.fd',
                '-drive', f'if=pflash,format=raw,snapshot=on,file={OVMF}/OVMF_VARS.fd',
@@ -114,6 +117,8 @@ def launch(directory, image, devices=()):
                     proc.wait()
                     raise
                 finally:
+                    if not serial:
+                        assert not (work / 'serial.log').exists()
                     if (work / 'serial.log').exists():
                         log = (work / 'serial.log').read_bytes()
                         (directory / 'serial.log').write_bytes(log)
@@ -121,11 +126,21 @@ def launch(directory, image, devices=()):
 
 
 def exceptions(out, normal):
+    assert b'CITROS: heap-probe' not in normal
     with launch(out / 'normal', normal) as guest:
         guest.wait('CITROS: no supported xhci; idle')
         assert not any(d['qdev_id'] == 'xhci' for b in guest.qmp('query-pci') for d in b['devices'])
-        guest.registers('normal', True)
+        regs = guest.registers('normal', True)
         log = guest.serial.read_text(errors='replace')
+        check_memory(log, regs)
+        assert 'exception' not in log and 'panic' not in log
+    probe = variant('heap-probe')
+    assert probe != normal and b'CITROS: heap-probe' in probe
+    with launch(out / 'heap-probe', probe) as guest:
+        guest.wait('CITROS: no supported xhci; idle')
+        regs = guest.registers('recovered', True)
+        log = guest.serial.read_text(errors='replace')
+        check_memory(log, regs, heap_probe=True)
         assert 'exception' not in log and 'panic' not in log
     with launch(out / 'fault', variant('fault-probe')) as guest:
         guest.wait(r'exception BP vector=3 rip=0x[0-9a-f]+ error=0x0\n'
@@ -143,6 +158,16 @@ def exceptions(out, normal):
         opcodes = guest.monitor(f'x /1bx {bp-1:#x}') + guest.monitor(f'x /2bx {ud:#x}')
         (guest.directory / 'fault-opcodes.txt').write_text(opcodes)
         assert re.findall(r'0x[0-9a-f]{2}\b', opcodes.lower()) == ['0xcc', '0x0f', '0x0b']
+    with launch(out / 'page-fault', variant('page-probe')) as guest:
+        fault = guest.wait(r'CITROS: cr2=0xffff800000000000\n'
+                           r'CITROS: exception PF vector=14 rip=(0x[0-9a-f]+) error=0x0\n'
+                           r'CITROS: fatal stop\n')
+        regs = guest.registers('fatal', True)
+        check_memory(guest.serial.read_text(errors='replace'), regs)
+        assert int(re.search(r'CR2=([0-9a-fA-F]+)', regs)[1], 16) == 0xffff800000000000
+        code = guest.monitor(f'x /3bx {fault[1]}')
+        (guest.directory / 'fault-opcodes.txt').write_text(code)
+        assert re.findall(r'0x[0-9a-f]{2}\b', code.lower()) == ['0x48', '0x8b', '0x00'], code
 
 
 XHCI = ['-device', 'qemu-xhci,id=xhci,msi=on,msix=off']
@@ -172,6 +197,8 @@ def check_pci(guest):
     for key in ('stack=', 'handoff=', 'fb='):
         a, b = ranges[key]
         assert hi <= a or b <= lo, ranges
+        if key in ('handoff=', 'fb='):
+            assert f'CITROS: protect [{a:#x},{b:#x})' in log
 
 
 def snapshot(guest, label, screen, x, y, pressed):
@@ -203,11 +230,13 @@ def exercise(guest, mode):
     assert hid, 'no QEMU HID mouse'
     guest.monitor('mouse_set ' + hid[1])
     assert '* Mouse #' + hid[1] in guest.monitor('info mice')
-    guest.registers('initial', mode == 'irq', interruptible=mode == 'irq')
+    regs = guest.registers('initial', mode == 'irq', interruptible=mode == 'irq')
+    log = guest.serial.read_text(errors='replace')
+    check_memory(log, regs)
     initial = snapshot(guest, 'initial', screen, x, y, False)
     # Move off the text, then across the background. Cross the transfer-ring link.
-    inputs = [('y', 90), ('x', 63), ('x', -39), ('y', -18), ('left', True), ('left', False)]
-    inputs += [('x', step) for _ in range(6) for step in (4, -4)]
+    inputs = [('y', 90), ('y', 100), ('x', 63), ('x', -39), ('left', True), ('left', False)]
+    inputs += [('y', -100), ('y', -18)] + [('x', step) for _ in range(5) for step in (4, -4)]
     events = []
     trace = []
     for n, (axis, value) in enumerate(inputs, 1):
@@ -224,14 +253,14 @@ def exercise(guest, mode):
         y += dy
         result = guest.wait(rf'mouse n={n} dx={dx} dy={dy} buttons={buttons} x={x} y={y}\n', 5)
         trace.append(result[0].strip())
-        if n in (1, 2, 5, 6, len(inputs)):
-            label = {1:'moved', 2:'right', 5:'pressed', 6:'released'}.get(n, 'final')
+        if n in (1, 3, 5, 6, len(inputs)):
+            label = {1:'moved', 3:'right', 5:'pressed', 6:'released'}.get(n, 'final')
             guest.registers(label, mode == 'irq', interruptible=mode == 'irq')
             image = snapshot(guest, label, screen, x, y, buttons)
             if n == 1:
                 # Two disjoint positions give a clean reference without the cursor.
                 background = replace_box(initial, image, screen[0], *origin)
-                check_desktop(background, *screen)
+                check_desktop(background, *screen, log)
             assert replace_box(image, background, screen[0], x, y) == background, label
     log = guest.serial.read_text(errors='replace')
     assert log.count('CITROS: mouse n=') == len(inputs)
@@ -257,7 +286,8 @@ if __name__ == '__main__':
     with launch(args.evidence / 'empty', normal, XHCI) as guest:
         check_pci(guest)
         guest.wait('CITROS: no mouse; idle')
-        guest.registers('empty', True)
+        regs = guest.registers('empty', True)
+        check_memory(guest.serial.read_text(errors='replace'), regs)
     with launch(args.evidence / 'poll', variant('poll'), MOUSE) as guest:
         baseline = exercise(guest, 'poll')
     with launch(args.evidence / 'irq', normal, MOUSE) as guest:

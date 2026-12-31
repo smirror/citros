@@ -13,6 +13,7 @@ import time
 
 from boot_artifacts import check_kernel
 from qemu_capture import capture
+from memory_checks import check_memory
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = re.compile(rb"CITROS: memmap entries=(\d+) descriptor_size=(\d+)\r?\n")
@@ -55,7 +56,10 @@ def boot(out, mib, evidence, timeout=240):
                 assert proc.poll() is None, "guest exited before Ctrl+C"
                 screen = (evidence or out) / f"gop-{mib}.png"
                 registers = evidence / f"registers-{mib}.txt" if evidence else None
-                regs = capture(sock, screen, registers, *map(int, ready.groups()[:4]))
+                text = log.decode(errors='replace')
+                regs = capture(sock, screen, registers, *map(int, ready.groups()[:4]), text)
+                counts = check_memory(text, regs)
+                print(f'{mib} MiB: candidate/reserved/unreported pages: {counts}')
         finally:
             # Same exit path as Ctrl+C in the terminal, including CSV extraction.
             try:
@@ -107,7 +111,7 @@ def boot(out, mib, evidence, timeout=240):
         if int(kind) == 7:  # EfiConventionalMemory
             conventional += int(pages)
     print(f"{mib} MiB: {count} entries, {stride} bytes each, {conventional} conventional pages")
-    return conventional
+    return conventional, counts[0]
 
 
 if __name__ == "__main__":
@@ -120,4 +124,4 @@ if __name__ == "__main__":
         out = Path(tmp).resolve()
         small = boot(out, 256, evidence)
         large = boot(out, 512, evidence)
-        assert 0 < small < large, (small, large)
+        assert all(0 < a < b for a, b in zip(small, large)), (small, large)
