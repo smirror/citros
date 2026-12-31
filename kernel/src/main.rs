@@ -32,16 +32,19 @@ pub extern "sysv64" fn KernelMain(info: &'static mut BootInfo) -> ! {
     // SAFETY: The BSP owns the loader's final map and regions with interrupts off.
     // The inherited identity map covers early framebuffer writes. APIC and xHCI
     // MMIO start only after the new page tables are active.
-    if let Err(reason) = unsafe { memory::start(info, controller.map(|(_, base)| base)) } {
-        serial::print(format_args!("CITROS: memory failed: {reason}\r\n"));
-        halt();
-    }
+    let mut desktop = match unsafe { memory::start(info, controller.map(|(_, base)| base)) } {
+        Ok(desktop) => desktop,
+        Err(reason) => {
+            serial::print(format_args!("CITROS: memory failed: {reason}\r\n"));
+            halt();
+        }
+    };
     #[cfg(feature = "fault-probe")]
     interrupts::probe();
     #[cfg(feature = "page-probe")]
     interrupts::page_probe();
     if let Some((address, base)) = controller {
-        if let Err(reason) = xhci::run(info, address, base) {
+        if let Err(reason) = xhci::run(info, &mut desktop, address, base) {
             serial::print(format_args!("CITROS: xhci failed: {reason}\r\n"));
         }
     } else {

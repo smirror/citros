@@ -46,6 +46,10 @@ python3 scripts/boot_bundle.py --verify --output target/boot-pair
 
 QEMU boots the same EFI and ELF with COM1 and with `-serial none`. For each guest, the test reads `BootInfo` and the final map via QMP and independently derives all ten expected screen lines. Firmware reservations can change without the UART, so the two screens need not be identical. This does not test real hardware. See [memory design, evidence and limitations (Japanese)](docs/memory-and-boot.md).
 
+### Display layers
+
+The kernel recomposes damaged rectangles from the loader's color bars, diagnostic text and transparent cursor without a full-screen copy or heap allocation. See [layer design and verification (Japanese)](docs/layers.md).
+
 ### USB mouse and exception tests
 
 Use `QEMU_USB=xhci ./qemu_run.sh` for the controller alone or `QEMU_USB=mouse ./qemu_run.sh` for a virtual USB mouse. Add `QEMU_WINDOW=1` for a window if supported. No host USB passthrough is needed.

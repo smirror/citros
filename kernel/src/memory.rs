@@ -2,9 +2,9 @@
 //! heap before the complete set of live mappings has survived a CR3 switch.
 use crate::{paging, platform};
 use alloc::{boxed::Box, vec::Vec};
-use citros_boot::{BootInfo, serial};
+use citros_boot::{BootInfo, FrameBuffer, serial};
 use citros_kernel::{
-    Console,
+    Console, Desktop,
     frames::{Frames, PAGE},
     heap::Heap,
 };
@@ -21,7 +21,7 @@ type Result<T> = core::result::Result<T, &'static str>;
 /// # Safety
 /// First kernel entry only. The loader's final map and all the supplied regions
 /// must be valid and remain owned by the BSP. Interrupts must be disabled.
-pub unsafe fn start(info: &mut BootInfo, controller: Option<usize>) -> Result<()> {
+pub unsafe fn start(info: &mut BootInfo, controller: Option<usize>) -> Result<Desktop> {
     let (fb, len) = info.framebuffer.region();
     let mmio = [
         (fb.addr(), len),
@@ -58,7 +58,10 @@ pub unsafe fn start(info: &mut BootInfo, controller: Option<usize>) -> Result<()
         }
     }
     let (width, height) = info.framebuffer.resolution();
-    let mut display = Console::new(&mut info.framebuffer);
+    let mut desktop = Desktop::new(&mut info.framebuffer, |x, _, w| {
+        FrameBuffer::color_bar(x, w)
+    });
+    let mut display = Console::new(&mut desktop, &mut info.framebuffer);
     if let Some(console) = display.as_mut() {
         // Exercise scrolling: two early messages roll off the ten-line panel.
         writeln!(console, "Boot Services exited").unwrap();
@@ -108,7 +111,7 @@ pub unsafe fn start(info: &mut BootInfo, controller: Option<usize>) -> Result<()
     if let Some(console) = display.as_mut() {
         write!(console, " Kernel ready").unwrap();
     }
-    Ok(())
+    Ok(desktop)
 }
 
 fn exercise_heap() -> Result<()> {
