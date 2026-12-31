@@ -50,7 +50,7 @@ python3 scripts/boot_bundle.py --verify --output target/boot-pair
 
 ### 描画基盤とレイヤー
 
-背景・診断コンソール・カーソルを重ね、変更された矩形だけを描き直します。画面全体のコピーやヒープは不要です。[描画方式と検証手順](docs/layers.md)を参照してください。
+診断コンソールの下に Notes と Palette が重なって表示されます。`QEMU_USB=mouse QEMU_WINDOW=1 ./qemu_run.sh` で起動し、奥の窓の見えている部分を左クリックすると前面に出ます。タイトルバーを左ボタンでつかんで移動し、離すと止まります。画面全体をコピーせず、変更された矩形だけを描き直します。[描画方式と検証手順](docs/layers.md)を参照してください。
 
 ### 仮想 USB マウスと例外の検査
 

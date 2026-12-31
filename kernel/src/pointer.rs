@@ -3,6 +3,7 @@ use crate::{
     CURSOR, Desktop,
     drawing::{Rect, Rgb, Target},
     hid::Report,
+    window,
 };
 
 const ARROW: [&[u8; 12]; 16] = [
@@ -37,9 +38,17 @@ pub(super) fn pixel(x: usize, y: usize, pressed: bool) -> Option<Rgb> {
     }
 }
 
+struct Drag {
+    id: usize,
+    offset_x: usize,
+    offset_y: usize,
+}
+
 pub struct Pointer<'a, T: Target> {
     desktop: &'a mut Desktop,
     target: &'a mut T,
+    left_down: bool,
+    drag: Option<Drag>,
 }
 
 impl<'a, T: Target> Pointer<'a, T> {
@@ -47,12 +56,69 @@ impl<'a, T: Target> Pointer<'a, T> {
         desktop.pressed = false;
         let dirty = desktop.layers.set_visible(CURSOR, true);
         desktop.paint(target, dirty);
-        Self { desktop, target }
+        Self {
+            desktop,
+            target,
+            left_down: false,
+            drag: None,
+        }
     }
 
     pub fn position(&self) -> (usize, usize) {
         let r = self.desktop.layers.bounds(CURSOR);
         (r.x, r.y)
+    }
+
+    /// Only a fresh left press can change focus or capture a title bar.
+    fn press(&mut self, x: usize, y: usize) {
+        let d = &mut self.desktop;
+        let hit = d.windows().find(|&id| d.layers.bounds(id).contains(x, y));
+        let Some(id) = hit else { return };
+        let r = d.layers.bounds(id);
+        let (offset_x, offset_y) = (x - r.x, y - r.y);
+        if window::title(offset_x, offset_y) {
+            self.drag = Some(Drag {
+                id,
+                offset_x,
+                offset_y,
+            });
+        }
+        let front = d.windows().next().unwrap(); // At least the hit window is visible.
+        if id != front {
+            let old = d.layers.bounds(front);
+            d.layers.raise(id);
+            d.layers.raise(CURSOR);
+            // Only the two captions and the previously obscured part change.
+            for bounds in [old, r] {
+                let title = window::TITLE;
+                d.paint(
+                    self.target,
+                    Rect {
+                        x: bounds.x + title.x,
+                        y: bounds.y + title.y,
+                        ..title
+                    },
+                );
+            }
+            if let Some(overlap) = old.intersection(r) {
+                d.paint(self.target, overlap);
+            }
+        }
+    }
+
+    fn move_window(&mut self, x: usize, y: usize) {
+        let Some(drag) = &self.drag else { return };
+        let (w, h) = self.target.resolution();
+        let r = self.desktop.layers.bounds(drag.id);
+        let left = x
+            .saturating_sub(drag.offset_x)
+            .min(w.saturating_sub(r.width));
+        let top = y
+            .saturating_sub(drag.offset_y)
+            .min(h.saturating_sub(r.height));
+        for dirty in self.desktop.layers.move_to(drag.id, left, top) {
+            self.desktop.paint(self.target, dirty);
+        }
     }
 
     pub fn update(&mut self, report: Report) {
@@ -64,16 +130,26 @@ impl<'a, T: Target> Pointer<'a, T> {
         let ny = y
             .saturating_add_signed(report.dy as isize)
             .min(h.saturating_sub(1));
-        let d = &mut self.desktop;
         let pressed = report.buttons != 0;
-        let changed = pressed != d.pressed;
-        d.pressed = pressed;
+        let changed = pressed != self.desktop.pressed;
+        self.desktop.pressed = pressed;
+        let cursor = self.desktop.layers.move_to(CURSOR, nx, ny);
+        let left = report.buttons & 1 != 0;
+        if !left {
+            self.drag = None;
+        } else if !self.left_down {
+            self.press(nx, ny);
+        } else {
+            self.move_window(nx, ny);
+        }
+        self.left_down = left;
         if (x, y) != (nx, ny) {
-            for dirty in d.layers.move_to(CURSOR, nx, ny) {
-                d.paint(self.target, dirty);
+            for dirty in cursor {
+                self.desktop.paint(self.target, dirty);
             }
         } else if changed {
-            d.paint(self.target, d.layers.bounds(CURSOR));
+            self.desktop
+                .paint(self.target, self.desktop.layers.bounds(CURSOR));
         }
     }
 }
@@ -84,6 +160,9 @@ impl<T: Target> Drop for Pointer<'_, T> {
         self.desktop.paint(self.target, dirty);
     }
 }
+
+#[cfg(test)]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {

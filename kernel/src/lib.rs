@@ -12,6 +12,7 @@ pub mod notifications;
 pub mod pci;
 pub mod pointer;
 pub mod ring;
+mod window;
 
 use citros_boot::FrameBuffer;
 use core::fmt::{self, Write};
@@ -27,12 +28,32 @@ const PAPER: [u8; 3] = [12, 24, 42];
 
 const BACKGROUND: usize = 0;
 const PANEL: usize = 1;
-const CURSOR: usize = 2;
+const NOTES: usize = 2;
+const PALETTE: usize = 3;
+const CURSOR: usize = 4;
+
+/// Keep the boot panel readable. A small mode still gets diagnostics and a
+/// cursor, but no inaccessible, partially clipped windows.
+fn window_bounds(width: usize, height: usize, panel_bottom: usize) -> [Rect; 2] {
+    const DX: usize = 168;
+    const DY: usize = 72;
+    let pair_width = window::WIDTH + DX;
+    let pair_height = window::HEIGHT + DY;
+    if width < pair_width || height.saturating_sub(panel_bottom) < pair_height {
+        return [Rect::new(0, 0, 0, 0); 2];
+    }
+    let x = (width - pair_width) / 2;
+    let y = (height - pair_height).saturating_sub(48).max(panel_bottom);
+    [
+        Rect::new(x, y, window::WIDTH, window::HEIGHT),
+        Rect::new(x + DX, y + DY, window::WIDTH, window::HEIGHT),
+    ]
+}
 
 /// Retained content lives on the BSP's reserved stack, not in a screen-sized
 /// allocation. Framebuffer access is borrowed only while presenting changes.
 pub struct Desktop {
-    layers: Layers<3>,
+    layers: Layers<5>,
     background: fn(usize, usize, usize) -> Rgb,
     lines: [[u8; COLUMNS]; ROWS],
     column: usize,
@@ -50,9 +71,12 @@ impl Desktop {
         let w = COLUMNS.min(width / WIDTH) * WIDTH;
         let h = ROWS.min(height / HEIGHT) * HEIGHT;
         let panel = Rect::new((width - w) / 2, (height - h).min(32), w, h);
+        let [notes, palette] = window_bounds(width, height, panel.y + panel.height);
         let mut layers = Layers::new([
             Rect::new(0, 0, width, height),
             panel,
+            notes,
+            palette,
             pointer::initial_bounds(width, height),
         ]);
         layers.set_visible(CURSOR, false);
@@ -64,11 +88,20 @@ impl Desktop {
             row: 0,
             pressed: false,
         };
-        desktop.paint(target, panel);
+        for region in [panel, notes, palette] {
+            desktop.paint(target, region);
+        }
         desktop
     }
 
+    fn windows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.layers
+            .front_to_back()
+            .filter(|&id| matches!(id, NOTES | PALETTE))
+    }
+
     fn paint(&self, target: &mut impl Target, dirty: Rect) {
+        let active = self.windows().next();
         self.layers.paint(target, dirty, |id, x, y| match id {
             BACKGROUND => Some((self.background)(
                 x,
@@ -76,6 +109,7 @@ impl Desktop {
                 self.layers.bounds(BACKGROUND).width,
             )),
             PANEL => Some(self.glyph_pixel(x, y)),
+            NOTES | PALETTE => Some(window::pixel(id - NOTES, Some(id) == active, x, y)),
             CURSOR => pointer::pixel(x, y, self.pressed),
             _ => unreachable!(),
         });
