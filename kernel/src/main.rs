@@ -29,7 +29,9 @@ pub extern "sysv64" fn KernelMain(info: &'static mut BootInfo) -> ! {
     unsafe { interrupts::init() };
     serial::write(b"CITROS: idt ready\r\n");
     let controller = platform::controller();
-    // SAFETY: BSP, CLI, loader-owned memory map, no device MMIO before switch.
+    // SAFETY: The BSP owns the loader's final map and regions with interrupts off.
+    // The inherited identity map covers early framebuffer writes. APIC and xHCI
+    // MMIO start only after the new page tables are active.
     if let Err(reason) = unsafe { memory::start(info, controller.map(|(_, base)| base)) } {
         serial::print(format_args!("CITROS: memory failed: {reason}\r\n"));
         halt();
