@@ -24,11 +24,10 @@ pub fn draw_samples() -> Result<FrameBuffer, Status> {
         )
     }
     .map_err(frame_status)?;
-    let colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
     for y in 0..height {
         for x in 0..width {
             frame
-                .put(x, y, colors[x * 3 / width])
+                .put(x, y, FrameBuffer::color_bar(x, width))
                 .map_err(frame_status)?;
         }
     }

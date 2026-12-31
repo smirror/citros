@@ -221,6 +221,40 @@ def replace_box(image, reference, width, x, y):
     return result
 
 
+ARROW = (
+    '#           ',
+    '##          ',
+    '#.#         ',
+    '#..#        ',
+    '#...#       ',
+    '#....#      ',
+    '#.....#     ',
+    '#......#    ',
+    '#.......#   ',
+    '#........#  ',
+    '#.....##### ',
+    '#..##.#     ',
+    '#.# #..#    ',
+    '##   #..#   ',
+    '#    #..#   ',
+    '      ##    ',
+)
+
+
+def check_cursor(image, background, width, x, y, pressed, label):
+    assert 0 <= x <= width - len(ARROW[0]) and 0 <= y <= len(image) // (3 * width) - len(ARROW)
+    colors = {'#': bytes(3), '.': bytes((255, 184, 0)) if pressed else b'\xff'*3}
+    covered = set()
+    for dy, row in enumerate(ARROW):
+        for dx, part in enumerate(row):
+            i = 3 * ((y + dy) * width + x + dx)
+            under = bytes(background[i:i+3])
+            assert image[i:i+3] == colors.get(part, under), (label, dx, dy)
+            if part != ' ':
+                covered.add(under)
+    return covered
+
+
 def exercise(guest, mode):
     check_pci(guest)
     screen = tuple(map(int, guest.wait(r'bootinfo (\d+)x(\d+) entries=(\d+) stride=(\d+)').groups()))
@@ -261,7 +295,14 @@ def exercise(guest, mode):
                 # Two disjoint positions give a clean reference without the cursor.
                 background = replace_box(initial, image, screen[0], *origin)
                 check_desktop(background, *screen, log)
+                covered = check_cursor(initial, background, screen[0], *origin, False, 'initial')
+            covered.update(check_cursor(image, background, screen[0], x, y, buttons, label))
             assert replace_box(image, background, screen[0], x, y) == background, label
+    # This route is calibrated for the pinned OVMF's 800x600 mode. Other modes
+    # also need both kinds of overlap; a missed target is not a passing test.
+    route = f'{screen[:2]}: cursor route must cross console ink and color bars'
+    assert bytes((240, 247, 255)) in covered, route
+    assert covered & {b'\xff\0\0', b'\0\xff\0', b'\0\0\xff'}, route
     log = guest.serial.read_text(errors='replace')
     assert log.count('CITROS: mouse n=') == len(inputs)
     irq = re.findall(r'irq seq=(\d+) merged=(\d+)', log)

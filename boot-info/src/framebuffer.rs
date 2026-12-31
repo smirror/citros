@@ -36,6 +36,14 @@ pub struct FrameBuffer {
 }
 
 impl FrameBuffer {
+    /// The loader and compositor must agree on every background pixel.
+    /// For a visible x, `x * 3` fits since a validated row holds width * 4 bytes.
+    pub fn color_bar(x: usize, width: usize) -> [u8; 3] {
+        const COLORS: [[u8; 3]; 3] = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
+        assert!(x < width && width <= usize::MAX / 4);
+        COLORS[x * 3 / width]
+    }
+
     /// # Safety
     /// `base` must remain mapped, readable and exclusively writable for `byte_len` bytes
     /// for the lifetime of this object. The display mode must not change.

@@ -108,7 +108,7 @@ PR の再取得時刻、各 SHA と開始時の観測の区別は `target/eviden
 
 > 前の位置の文字・色を復元してから新しい位置に描画し、ボタン押下と解放が分かる表示にする。
 
-`pointer.rs` の `restore` → `draw`。`input/poll/initial.png` と `moved.png` で文字の復元、`pressed.png` と `released.png` で黄色と白を確認。
+当時は `pointer.rs` の `restore` → `draw`。第9章からは[変更矩形の再合成](layers.md)に移行し、上記の四隅の試験名も `restores_gradient_and_padding_at_all_four_corners` に変更した。`input/poll/initial.png` と `moved.png` で文字の復元、`pressed.png` と `released.png` で黄色と白を確認。
 
 > QEMU に既知の移動列とクリックを送り、初期・移動後・押下・解放の画面と入力記録を照合する。ポインタの軌跡が残らないことを確認する。
 

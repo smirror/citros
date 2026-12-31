@@ -1,11 +1,13 @@
-//! Small text console for the interval before the kernel has an allocator.
+//! Freestanding kernel components, including an allocation-free desktop.
 #![no_std]
 
 pub mod dma;
+pub mod drawing;
 mod font;
 pub mod frames;
 pub mod heap;
 pub mod hid;
+pub mod layers;
 pub mod notifications;
 pub mod pci;
 pub mod pointer;
@@ -13,6 +15,8 @@ pub mod ring;
 
 use citros_boot::FrameBuffer;
 use core::fmt::{self, Write};
+use drawing::{Rect, Rgb, Target};
+use layers::Layers;
 
 const WIDTH: usize = 12;
 const HEIGHT: usize = 20;
@@ -21,38 +25,91 @@ const ROWS: usize = 10;
 const INK: [u8; 3] = [240, 247, 255];
 const PAPER: [u8; 3] = [12, 24, 42];
 
-pub struct Console<'a> {
-    frame: &'a mut FrameBuffer,
+const BACKGROUND: usize = 0;
+const PANEL: usize = 1;
+const CURSOR: usize = 2;
+
+/// Retained content lives on the BSP's reserved stack, not in a screen-sized
+/// allocation. Framebuffer access is borrowed only while presenting changes.
+pub struct Desktop {
+    layers: Layers<3>,
+    background: fn(usize, usize, usize) -> Rgb,
     lines: [[u8; COLUMNS]; ROWS],
-    cols: usize,
-    rows: usize,
     column: usize,
     row: usize,
-    left: usize,
-    top: usize,
+    pressed: bool,
+}
+
+const _: () = assert!(size_of::<Desktop>() <= 1024);
+
+impl Desktop {
+    /// The loader has already painted the background. Keep its sampler so that
+    /// exposed pixels can always be reconstructed, even before heap setup.
+    pub fn new(target: &mut impl Target, background: fn(usize, usize, usize) -> Rgb) -> Self {
+        let (width, height) = target.resolution();
+        let w = COLUMNS.min(width / WIDTH) * WIDTH;
+        let h = ROWS.min(height / HEIGHT) * HEIGHT;
+        let panel = Rect::new((width - w) / 2, (height - h).min(32), w, h);
+        let mut layers = Layers::new([
+            Rect::new(0, 0, width, height),
+            panel,
+            pointer::initial_bounds(width, height),
+        ]);
+        layers.set_visible(CURSOR, false);
+        let desktop = Self {
+            layers,
+            background,
+            lines: [[b' '; COLUMNS]; ROWS],
+            column: 0,
+            row: 0,
+            pressed: false,
+        };
+        desktop.paint(target, panel);
+        desktop
+    }
+
+    fn paint(&self, target: &mut impl Target, dirty: Rect) {
+        self.layers.paint(target, dirty, |id, x, y| match id {
+            BACKGROUND => Some((self.background)(
+                x,
+                y,
+                self.layers.bounds(BACKGROUND).width,
+            )),
+            PANEL => Some(self.glyph_pixel(x, y)),
+            CURSOR => pointer::pixel(x, y, self.pressed),
+            _ => unreachable!(),
+        });
+    }
+
+    fn glyph_pixel(&self, x: usize, y: usize) -> Rgb {
+        let ch = self.lines[y / HEIGHT][x / WIDTH];
+        let glyph = &font::GLYPHS[(ch - b' ') as usize];
+        let (dx, dy) = (x % WIDTH, y % HEIGHT);
+        // 5x7 at 2x, with a one-pixel side bearing and three-pixel leading.
+        let lit = (1..11).contains(&dx)
+            && (3..17).contains(&dy)
+            && glyph[(dy - 3) / 2] & (16 >> ((dx - 1) / 2)) != 0;
+        if lit { INK } else { PAPER }
+    }
+}
+
+pub struct Console<'a> {
+    desktop: &'a mut Desktop,
+    frame: &'a mut FrameBuffer,
+    cols: usize,
+    rows: usize,
 }
 
 impl<'a> Console<'a> {
-    pub fn new(frame: &'a mut FrameBuffer) -> Option<Self> {
-        let (width, height) = frame.resolution();
-        let cols = COLUMNS.min(width / WIDTH);
-        let rows = ROWS.min(height / HEIGHT);
-        if cols == 0 || rows == 0 {
-            return None;
-        }
-        // Keep the loader's RGB samples visible above and below the console.
-        let mut console = Self {
+    pub fn new(desktop: &'a mut Desktop, frame: &'a mut FrameBuffer) -> Option<Self> {
+        let panel = desktop.layers.bounds(PANEL);
+        let (cols, rows) = (panel.width / WIDTH, panel.height / HEIGHT);
+        (cols != 0 && rows != 0).then_some(Self {
+            desktop,
             frame,
-            lines: [[b' '; COLUMNS]; ROWS],
             cols,
             rows,
-            column: 0,
-            row: 0,
-            left: (width - cols * WIDTH) / 2,
-            top: (height - rows * HEIGHT).min(32),
-        };
-        console.repaint();
-        Some(console)
+        })
     }
 
     /// The framebuffer pitch is in pixels, not the map descriptor stride in bytes.
@@ -61,39 +118,15 @@ impl<'a> Console<'a> {
         writeln!(self, " GOP: {format:?}  stride: {stride} px")
     }
 
-    fn paint(&mut self, col: usize, row: usize) {
-        let glyph = &font::GLYPHS[(self.lines[row][col] - b' ') as usize];
-        let x = self.left + col * WIDTH;
-        let y = self.top + row * HEIGHT;
-        for dy in 0..HEIGHT {
-            for dx in 0..WIDTH {
-                // 5x7 at 2x, with a one-pixel side bearing and three-pixel leading.
-                let lit = (1..11).contains(&dx)
-                    && (3..17).contains(&dy)
-                    && glyph[(dy - 3) / 2] & (16 >> ((dx - 1) / 2)) != 0;
-                self.frame
-                    .put(x + dx, y + dy, if lit { INK } else { PAPER })
-                    .expect("complete cells fit inside framebuffer");
-            }
-        }
-    }
-
-    fn repaint(&mut self) {
-        for row in 0..self.rows {
-            for column in 0..self.cols {
-                self.paint(column, row);
-            }
-        }
-    }
-
     fn newline(&mut self) {
-        self.column = 0;
-        if self.row + 1 < self.rows {
-            self.row += 1;
+        let d = &mut self.desktop;
+        d.column = 0;
+        if d.row + 1 < self.rows {
+            d.row += 1;
         } else {
-            self.lines.copy_within(1..self.rows, 0);
-            self.lines[self.row].fill(b' ');
-            self.repaint();
+            d.lines.copy_within(1..self.rows, 0);
+            d.lines[d.row].fill(b' ');
+            d.paint(self.frame, d.layers.bounds(PANEL));
         }
     }
 }
@@ -106,15 +139,23 @@ impl Write for Console<'_> {
                 continue;
             }
             // Defer wrap: a newline immediately after a full row advances only once.
-            if self.column == self.cols {
+            if self.desktop.column == self.cols {
                 self.newline();
             }
-            self.lines[self.row][self.column] = match ch {
+            let d = &mut self.desktop;
+            d.lines[d.row][d.column] = match ch {
                 ' '..='~' => ch as u8,
                 _ => b'?',
             };
-            self.paint(self.column, self.row);
-            self.column += 1;
+            let panel = d.layers.bounds(PANEL);
+            let cell = Rect::new(
+                panel.x + d.column * WIDTH,
+                panel.y + d.row * HEIGHT,
+                WIDTH,
+                HEIGHT,
+            );
+            d.paint(self.frame, cell);
+            d.column += 1;
         }
         Ok(())
     }
@@ -141,15 +182,16 @@ mod tests {
             )
         }
         .unwrap();
-        let mut console = Console::new(&mut frame).unwrap();
+        let mut desktop = Desktop::new(&mut frame, |_, _, _| [0xaa; 3]);
+        let mut console = Console::new(&mut desktop, &mut frame).unwrap();
         console.write_str("AB\nCD").unwrap();
-        assert_eq!(&console.lines[0][..2], b"AB");
+        assert_eq!(&console.desktop.lines[0][..2], b"AB");
         console.write_str("E").unwrap();
-        assert_eq!(&console.lines[0][..2], b"CD");
-        assert_eq!(&console.lines[1][..2], b"E ");
+        assert_eq!(&console.desktop.lines[0][..2], b"CD");
+        assert_eq!(&console.desktop.lines[1][..2], b"E ");
         console.write_str("\nH橙").unwrap();
-        assert_eq!(&console.lines[0][..2], b"E ");
-        assert_eq!(&console.lines[1][..2], b"H?");
+        assert_eq!(&console.desktop.lines[0][..2], b"E ");
+        assert_eq!(&console.desktop.lines[1][..2], b"H?");
         let rgb = |x: usize, y: usize| &pixels[(y * STRIDE + x) * 4..][..3];
         assert_eq!(rgb(1, 24), INK);
         assert_eq!(rgb(4, 24), PAPER);
@@ -170,21 +212,86 @@ mod tests {
                 FrameBuffer::new(pixels.as_mut_ptr(), pixels.len(), 480, 60, STRIDE, format)
             }
             .unwrap();
-            let mut console = Console::new(&mut frame).unwrap();
+            let mut desktop = Desktop::new(&mut frame, |_, _, _| [0xaa; 3]);
+            let mut console = Console::new(&mut desktop, &mut frame).unwrap();
             console.write_str("early\nfirst\n").unwrap();
             console.gop_line().unwrap();
             let text = match format {
                 PixelFormat::Rgb => b" GOP: Rgb  stride: 512 px",
                 PixelFormat::Bgr => b" GOP: Bgr  stride: 512 px",
             };
-            assert_eq!(&console.lines[1][..text.len()], text);
+            assert_eq!(&console.desktop.lines[1][..text.len()], text);
             assert_eq!(frame.get(0, 20), Some(PAPER));
             assert!(
                 pixels
-                    .chunks_exact(STRIDE * 4)
+                    .as_chunks::<{ STRIDE * 4 }>()
+                    .0
+                    .iter()
                     .all(|row| row[480 * 4..].iter().all(|&x| x == 0xaa))
             );
         }
+    }
+
+    #[test]
+    fn cursor_exposes_scrolled_text_and_exact_loader_bars() {
+        use crate::{drawing::Surface, hid::Report, pointer::Pointer};
+        const W: usize = 49;
+        const H: usize = 45;
+        const PITCH: usize = 52;
+        let mut bytes = [0xab; PITCH * H * 4];
+        // SAFETY: the exclusive backing covers H padded rows throughout the test.
+        let mut frame = unsafe {
+            FrameBuffer::new(
+                bytes.as_mut_ptr(),
+                bytes.len(),
+                W,
+                H,
+                PITCH,
+                PixelFormat::Bgr,
+            )
+        }
+        .unwrap();
+        let bar = |x, _, width| FrameBuffer::color_bar(x, width);
+        for y in 0..H {
+            for x in 0..W {
+                frame.put(x, y, bar(x, y, W)).unwrap();
+            }
+        }
+        let mut desktop = Desktop::new(&mut frame, bar);
+        let mut console = Console::new(&mut desktop, &mut frame).unwrap();
+        console.write_str("old\nABCD\n1234").unwrap();
+        let mut storage = [[0; 3]; PITCH * H];
+        let mut ram = Surface::new(&mut storage, W, H, PITCH).unwrap();
+        desktop.paint(&mut ram, Rect::new(0, 0, W, H));
+        assert_eq!(ram.get(16, 0), Some([255, 0, 0]));
+        assert_eq!(ram.get(17, 0), Some([0, 255, 0]));
+        assert_eq!(ram.get(33, 0), Some([0, 0, 255]));
+        {
+            let mut pointer = Pointer::new(&mut desktop, &mut ram);
+            for (dx, dy, buttons) in [(0, 0, 1), (4, 0, 1), (127, -128, 0)] {
+                pointer.update(Report { dx, dy, buttons });
+            }
+            assert_eq!(pointer.position(), (W - 1, 0));
+        }
+        for y in 0..H {
+            for x in 0..W {
+                assert_eq!(ram.get(x, y), frame.get(x, y), "{x},{y}");
+            }
+        }
+        assert!(
+            storage
+                .as_chunks::<PITCH>()
+                .0
+                .iter()
+                .all(|row| row[W..] == [[0; 3]; PITCH - W])
+        );
+        assert!(
+            bytes
+                .as_chunks::<{ PITCH * 4 }>()
+                .0
+                .iter()
+                .all(|row| row[W * 4..].iter().all(|&b| b == 0xab))
+        );
     }
 
     #[test]
@@ -203,12 +310,13 @@ mod tests {
                 )
             }
             .unwrap();
+            let mut desktop = Desktop::new(&mut frame, |_, _, _| [0; 3]);
             if width < WIDTH {
-                assert!(Console::new(&mut frame).is_none());
+                assert!(Console::new(&mut desktop, &mut frame).is_none());
             } else {
-                let mut console = Console::new(&mut frame).unwrap();
+                let mut console = Console::new(&mut desktop, &mut frame).unwrap();
                 console.write_str("A\nBC").unwrap();
-                assert_eq!(console.lines[0][0], b'C');
+                assert_eq!(console.desktop.lines[0][0], b'C');
             }
         }
         assert!(font::GLYPHS.iter().flatten().all(|&row| row < 32));

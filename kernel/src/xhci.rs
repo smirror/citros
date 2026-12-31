@@ -3,6 +3,7 @@ use crate::platform;
 use citros_boot::{BootInfo, serial};
 use citros_kernel::hid::{self, Report};
 use citros_kernel::{
+    Desktop,
     dma::{Arena, Block},
     pci::Address,
     ring::{Ring, Trb},
@@ -191,7 +192,12 @@ impl Controller {
     }
 }
 
-pub fn run(info: &mut BootInfo, address: Address, base: usize) -> Result<()> {
+pub fn run(
+    info: &mut BootInfo,
+    desktop: &mut Desktop,
+    address: Address,
+    base: usize,
+) -> Result<()> {
     let mut arena = reserve(info)?;
     let mut hc = Controller::start(address, base, &mut arena)?;
     // Cross both the command link and event segment boundary on real hardware emulation.
@@ -207,7 +213,7 @@ pub fn run(info: &mut BootInfo, address: Address, base: usize) -> Result<()> {
         serial::write(b"CITROS: no mouse; idle\r\n");
         return Ok(());
     };
-    let mut pointer = citros_kernel::pointer::Pointer::new(&mut info.framebuffer);
+    let mut pointer = citros_kernel::pointer::Pointer::new(desktop, &mut info.framebuffer);
     // Keep both paths in the two comparison builds. Dropping MSI code only in
     // the polling baseline would change the ELF reservation and page display.
     let polling = core::hint::black_box(cfg!(feature = "poll"));

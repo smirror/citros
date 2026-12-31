@@ -48,6 +48,10 @@ python3 scripts/boot_bundle.py --verify --output target/boot-pair
 
 同一の EFI・ELF を QEMU の COM1 ありと `-serial none` で起動します。各ゲストの `BootInfo` と最終マップを QMP で読み、独立に求めた期待値と画面の全10行を照合します。UART の有無で予約が変わり得るため、2画面の完全一致は求めません。実機の検証は含みません。[設計、検証方法と制約](docs/memory-and-boot.md)を参照してください。
 
+### 描画基盤とレイヤー
+
+背景・診断コンソール・カーソルを重ね、変更された矩形だけを描き直します。画面全体のコピーやヒープは不要です。[描画方式と検証手順](docs/layers.md)を参照してください。
+
 ### 仮想 USB マウスと例外の検査
 
 `QEMU_USB=xhci ./qemu_run.sh` はコントローラのみ、`QEMU_USB=mouse ./qemu_run.sh` は USB マウスも接続します。ウィンドウ対応の QEMU なら `QEMU_WINDOW=1` を追加できます。自動試験はウィンドウ不要です。
