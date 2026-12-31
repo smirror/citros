@@ -41,6 +41,10 @@ pub fn launch(kernel: LoadedKernel, framebuffer: FrameBuffer) -> Status {
     };
     // SAFETY: all map pages are within the allocation and page-aligned.
     let buffer = unsafe { storage.add(MAP_OFFSET) };
+    // The kernel reads the final map as bytes. Firmware need not fill the
+    // padding between descriptor fields or the tail of a larger stride.
+    // SAFETY: exclusive ownership of all map pages, before the final GetMemoryMap.
+    unsafe { buffer.write_bytes(0, map_pages * PAGE_SIZE) };
     let result = exit_with_retry(
         || {
             let mut len = map_pages * PAGE_SIZE;
