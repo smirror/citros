@@ -124,6 +124,16 @@ extern "sysv64" fn dispatch(vector: u64, error: u64, rip: u64) {
     }
 }
 
+#[cfg(feature = "page-probe")]
+pub fn page_probe() {
+    // SAFETY: isolated diagnostic build. PML4[256] is absent. A supervisor
+    // read of this canonical address must fault at the 48 8b 00 instruction.
+    unsafe {
+        asm!("mov rax, [rax]", inout("rax") 0xffff_8000_0000_0000usize => _, options(nostack))
+    };
+    panic!("unmapped read returned");
+}
+
 #[cfg(feature = "fault-probe")]
 pub fn probe() {
     // SAFETY: test-only gates were installed by init; int3 returns, ud2 must not.

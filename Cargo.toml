@@ -13,11 +13,11 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
-citros-boot = { path = "boot-info" }
 elf = { version = "0.8.0", default-features = false }
 uefi-raw = "0.18.0"
 
 [target.'cfg(target_os = "uefi")'.dependencies]
+citros-boot = { path = "boot-info" }
 uefi = { version = "0.42.0", features = ["alloc", "global_allocator"] }
 
 [profile.release]

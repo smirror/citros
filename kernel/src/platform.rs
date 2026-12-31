@@ -26,7 +26,7 @@ pub fn enable_bus_master(address: Address) {
     write(address, 4, (read(address, 4) & 0xffff) | 0x406);
 }
 
-const APIC: usize = 0xfee0_0000;
+pub const APIC: usize = 0xfee0_0000;
 
 fn lapic_write(offset: usize, value: u32) {
     // SAFETY: only used after checking the enabled xAPIC base on this BSP.

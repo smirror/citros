@@ -6,32 +6,47 @@ CitrOS は [MikanOS](https://github.com/uchan-nos/mikanos) を参考に Rust で
 
 ## QEMU で起動する
 
-Git、Bash、[rustup](https://rustup.rs/)、`qemu-system-x86_64`、mtools を用意します。QEMU と mtools は Homebrew なら `brew install qemu mtools`、Ubuntu なら `sudo apt install qemu-system-x86 mtools` で導入できます。Apple Silicon でも動くように、CPU は QEMU のソフトウェアエミュレーション（TCG）で動かします。
+Git、Bash、ホスト用の C 開発環境、[rustup](https://rustup.rs/)、Python 3（検査用、標準ライブラリのみ）、`qemu-system-x86_64`、mtools を用意します。QEMU と mtools は Homebrew なら `brew install qemu mtools`、Ubuntu なら `sudo apt install qemu-system-x86 mtools` で導入できます。Apple Silicon でも動くように、CPU は QEMU のソフトウェアエミュレーション（TCG）で動かします。
 
 ```sh
 git clone https://github.com/smirror/citros.git
 cd citros
-git submodule update --init mikanos-build
+git submodule update --init -- mikanos-build
 rustup toolchain install stable --profile minimal --component rustfmt,clippy
 rustup target add --toolchain stable x86_64-unknown-uefi x86_64-unknown-none
 ./qemu_run.sh
 ```
 
-スクリプトがローダーとカーネルをビルドし、ウィンドウなしで QEMU を起動します。ターミナルのシリアル出力（COM1）で **`CITROS: bootinfo` に続く `no supported xhci; idle` まで** 確認したら、**Ctrl+C** で QEMU を終了します。数値は環境によって変わります。
+スクリプトがローダーとカーネルをビルドし、ウィンドウなしで QEMU を起動します。ターミナルのシリアル出力（COM1）で **`CITROS: bootinfo` に続く `no supported xhci; idle` まで** 確認したら、**Ctrl+C** で QEMU を終了します。以下は 256 MiB での抜粋です。件数やアドレスはビルドや起動環境によって変わります。
 
 ```text
 CITROS: loader
 CITROS: memmap entries=50 descriptor_size=48
-CITROS: ELF [0x100000,0x10f000) entry=0x100000
+CITROS: ELF [0x100000,0x14b000) entry=0x100000
 CITROS: GOP 800x600 stride=800 Bgr
-CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83e000,0xe84e000)
+CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83f000,0xe84f000)
 CITROS: kernel
-CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
+CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84f000
 ```
 
 [ローダー](src/main.rs)は保存先が新規で書き込める場合だけ CSV を保存し、ELF を配置して GOP の画面に赤・緑・青を描きます。`exited` は `ExitBootServices` 成功後の記録です。上の抜粋の最後の2行は[カーネル](kernel/src/main.rs)自身が出力し、その後 IDT 初期化と PCI 列挙を行います。既定では xHCI がないため `hlt` で停止します。QEMU 終了後、スクリプトが CSV の行数を最初の `memmap` と照合し、`target/memmap.csv` を更新します。`CARGO_TARGET_DIR` を指定した場合はその直下に出力します。
 
 既存の `memmap.csv`、読み取り専用、容量不足などでは `CITROS: CSV skipped:` が出ます。カーネルは起動し、ホストの前回の出力は更新しません。`CITROS: bootinfo` は引き渡し成功の目印で、その後のドライバの起動や描画は別に確認します。
+
+### メモリ管理と COM1 なしの起動
+
+カーネルは最終マップを分類し、使用領域を予約します。独自のページテーブルに切り替え、256 KiB の Rust ヒープを検査してから `Kernel ready` を描きます。画面の `GOP` の行幅はピクセル数、`Descriptor` はマップ記述子のバイト数です。
+
+リポジトリ直下で `./build.sh` を実行して依存関係を取得します。オフラインビルド用に リポジトリと同じファイルシステムの `target/` 内に、シンボリックリンクを経由せず**まだ存在しない**ディレクトリを指定し、画面の記録はその外に置きます。
+
+```sh
+./build.sh
+python3 scripts/boot_bundle.py --output target/boot-pair
+CARGO_TARGET_DIR=target/boot-pair python3 tests/qemu_screen.py --evidence target/panels
+python3 scripts/boot_bundle.py --verify --output target/boot-pair
+```
+
+同一の EFI・ELF を QEMU の COM1 ありと `-serial none` で起動します。各ゲストの `BootInfo` と最終マップを QMP で読み、独立に求めた期待値と画面の全10行を照合します。UART の有無で予約が変わり得るため、2画面の完全一致は求めません。実機の検証は含みません。[設計、検証方法と制約](docs/memory-and-boot.md)を参照してください。
 
 ### 仮想 USB マウスと例外の検査
 
@@ -42,7 +57,7 @@ CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
 python3 tests/qemu_input.py --evidence target/input-check
 ```
 
-`poll/` と `irq/` に同じ入力列、受信結果、画面、CPU 状態が残ります。試験用の例外発生とポーリングは通常の ESP から隔離しています。[例外・PCI・DMA・xHCI・割り込みの設計と判定方法](docs/usb-mouse.md)。
+通常の ESP とは別に `heap-probe`（枯渇と再確保）、`fault-probe`（#BP・#UD）、`page-probe`（#PF）、`poll`（ポーリング）をビルドします。`poll/` と通常版の `irq/` で18入力・18報告・6画面をバイト単位で比較し、CPU の待機状態は方式ごとに検査します。[例外・PCI・DMA・xHCI・割り込みの設計と判定方法](docs/usb-mouse.md)。
 
 ### 画面・メモリマップ・失敗時の挙動を確認する
 
@@ -74,13 +89,14 @@ CSV の列は UEFI のメモリ種別番号、物理開始アドレス、4 KiB �
 ```sh
 cargo +stable fmt --all -- --check
 cargo +stable test --locked --workspace
+python3 tests/test_screen.py
 cargo +stable clippy --locked -p citros --target x86_64-unknown-uefi --all-features -- -D warnings
 cargo +stable clippy --locked -p citros-kernel --target x86_64-unknown-none --all-features -- -D warnings
 ./build.sh
 python3 tests/boot_artifacts.py
 ```
 
-出力先は `target/esp/`（`CARGO_TARGET_DIR` 指定時はその直下の `esp/`）です。テストは EFI アプリの形式と、カーネルの入口 `0x100000` が実行可能な `PT_LOAD` の命令を指すことを確認します。アドレスの決め方は[リンカスクリプト](kernel/kernel.ld)と[設計メモ](docs/kernel-elf.md)を参照してください。ビルドだけでは UEFI からの起動は確認できません。
+出力先は `target/esp/`（`CARGO_TARGET_DIR` 指定時はその直下の `esp/`）です。`boot_artifacts.py` は EFI アプリの形式と、カーネルの入口 `0x100000` が実行可能な `PT_LOAD` の命令を指すことを確認します。アドレスの決め方は[リンカスクリプト](kernel/kernel.ld)と[設計メモ](docs/kernel-elf.md)を参照してください。ビルドだけでは UEFI からの起動は確認できません。
 
 ## 貢献
 

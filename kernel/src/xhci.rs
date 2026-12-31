@@ -208,7 +208,9 @@ pub fn run(info: &mut BootInfo, address: Address, base: usize) -> Result<()> {
         return Ok(());
     };
     let mut pointer = citros_kernel::pointer::Pointer::new(&mut info.framebuffer);
-    let polling = cfg!(feature = "poll");
+    // Keep both paths in the two comparison builds. Dropping MSI code only in
+    // the polling baseline would change the ELF reservation and page display.
+    let polling = core::hint::black_box(cfg!(feature = "poll"));
     if !polling {
         platform::route_msi(address, crate::interrupts::USB_VECTOR)?;
         hc.regs.write(hc.op + 4, 1 << 3); // clear EINT from control transfers

@@ -6,30 +6,45 @@ CitrOS is an educational OS written in Rust, inspired by [MikanOS](https://githu
 
 ## Boot in QEMU
 
-Install Git, Bash, [rustup](https://rustup.rs/), `qemu-system-x86_64` and mtools (Homebrew: `brew install qemu mtools`; Ubuntu: `sudo apt install qemu-system-x86 mtools`). QEMU uses software emulation (TCG), including on Apple Silicon.
+Install Git, Bash, a host C toolchain, [rustup](https://rustup.rs/), Python 3 (standard library only, for tests), `qemu-system-x86_64` and mtools. For QEMU and mtools, use `brew install qemu mtools` on Homebrew or `sudo apt install qemu-system-x86 mtools` on Ubuntu. QEMU uses software emulation (TCG), including on Apple Silicon.
 
 ```sh
 git clone https://github.com/smirror/citros.git
 cd citros
-git submodule update --init mikanos-build
+git submodule update --init -- mikanos-build
 rustup toolchain install stable --profile minimal --component rustfmt,clippy
 rustup target add --toolchain stable x86_64-unknown-uefi x86_64-unknown-none
 ./qemu_run.sh
 ```
 
-The script builds both binaries and boots the loader without a graphical window. Wait for **`no supported xhci; idle`** after `CITROS: bootinfo` on the terminal (COM1), then press **Ctrl+C** to stop QEMU and export `target/memmap.csv`. Counts may vary:
+The script builds both binaries and boots the loader without a graphical window. Wait for **`no supported xhci; idle`** after `CITROS: bootinfo` on the terminal (COM1), then press **Ctrl+C** to stop QEMU and export `target/memmap.csv`. Example excerpt with 256 MiB of RAM (counts and addresses can vary by build and boot environment):
 
 ```text
 CITROS: loader
 CITROS: memmap entries=50 descriptor_size=48
-CITROS: ELF [0x100000,0x10f000) entry=0x100000
+CITROS: ELF [0x100000,0x14b000) entry=0x100000
 CITROS: GOP 800x600 stride=800 Bgr
-CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83e000,0xe84e000)
+CITROS: exited 800x600 entries=53 stride=48 stack=[0xe83f000,0xe84f000)
 CITROS: kernel
-CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84e000
+CITROS: bootinfo 800x600 entries=53 stride=48 map=0xe84f000
 ```
 
 The [loader](src/main.rs) attempts a new CSV snapshot, loads the ELF and draws red, green and blue bars via GOP. `exited` is logged only after `ExitBootServices` succeeds. The [kernel](kernel/src/main.rs) prints the last two lines of this excerpt, installs its interrupt table and scans PCI. With no xHCI controller it halts without returning to OVMF. The launcher checks CSV rows against the earlier `memmap` count before replacing the last export. If you set `CARGO_TARGET_DIR`, look for `memmap.csv` there instead.
+
+### Memory and booting without COM1
+
+The kernel classifies the final UEFI map, reserves live ranges, switches to its own page tables and exercises a 256 KiB Rust heap. `Kernel ready` is drawn only after these checks. `GOP` pitch is in pixels, while the descriptor stride is in bytes.
+
+From the repository root, populate the Cargo cache with `./build.sh`. Choose a **nonexistent** directory under this checkout’s `target/` (same filesystem, no symlinks) for the offline bundle build and keep the screen evidence outside it:
+
+```sh
+./build.sh
+python3 scripts/boot_bundle.py --output target/boot-pair
+CARGO_TARGET_DIR=target/boot-pair python3 tests/qemu_screen.py --evidence target/panels
+python3 scripts/boot_bundle.py --verify --output target/boot-pair
+```
+
+QEMU boots the same EFI and ELF with COM1 and with `-serial none`. For each guest, the test reads `BootInfo` and the final map via QMP and independently derives all ten expected screen lines. Firmware reservations can change without the UART, so the two screens need not be identical. This does not test real hardware. See [memory design, evidence and limitations (Japanese)](docs/memory-and-boot.md).
 
 ### USB mouse and exception tests
 
@@ -40,7 +55,7 @@ Use `QEMU_USB=xhci ./qemu_run.sh` for the controller alone or `QEMU_USB=mouse ./
 python3 tests/qemu_input.py --evidence target/input-check
 ```
 
-The headless test boots dedicated fault and polling builds outside the normal ESP. Compare live QMP inputs, reports, screenshots and CPU state in `poll/` and `irq/`. [Design and verification notes (Japanese)](docs/usb-mouse.md).
+The headless test builds `heap-probe` (exhaustion and recovery), `fault-probe` (#BP and #UD), `page-probe` (#PF) and `poll` outside the normal ESP. It compares 18 QMP inputs, 18 reports and six screenshots byte for byte between `poll/` and the normal `irq/` run, checking CPU wait states separately for each mode. [Design and verification notes (Japanese)](docs/usb-mouse.md).
 
 ### Compare memory maps
 
@@ -72,13 +87,14 @@ The CSV contains the numeric UEFI type, physical start address, number of 4 KiB 
 ```sh
 cargo +stable fmt --all -- --check
 cargo +stable test --locked --workspace
+python3 tests/test_screen.py
 cargo +stable clippy --locked -p citros --target x86_64-unknown-uefi --all-features -- -D warnings
 cargo +stable clippy --locked -p citros-kernel --target x86_64-unknown-none --all-features -- -D warnings
 ./build.sh
 python3 tests/boot_artifacts.py
 ```
 
-The staged files are under `target/esp/` (or `$CARGO_TARGET_DIR/esp/`). The test checks the EFI application format and that the kernel entry at `0x100000` points to executable bytes in a `PT_LOAD` segment. See [the linker script](kernel/kernel.ld) and [design notes (Japanese)](docs/kernel-elf.md). Building alone does not test firmware startup.
+The staged files are under `target/esp/` (or `$CARGO_TARGET_DIR/esp/`). `boot_artifacts.py` checks the EFI application format and that the kernel entry at `0x100000` points to executable bytes in a `PT_LOAD` segment. See [the linker script](kernel/kernel.ld) and [design notes (Japanese)](docs/kernel-elf.md). Building alone does not test firmware startup.
 
 ## Contributing
 

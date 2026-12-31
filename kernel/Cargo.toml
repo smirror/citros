@@ -12,6 +12,8 @@ test = false
 
 [features]
 fault-probe = []
+page-probe = []
+heap-probe = []
 poll = []
 
 [dependencies]
