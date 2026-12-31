@@ -3,6 +3,8 @@
 
 pub mod dma;
 mod font;
+pub mod frames;
+pub mod heap;
 pub mod hid;
 pub mod notifications;
 pub mod pci;
@@ -15,7 +17,7 @@ use core::fmt::{self, Write};
 const WIDTH: usize = 12;
 const HEIGHT: usize = 20;
 const COLUMNS: usize = 40;
-const ROWS: usize = 5;
+const ROWS: usize = 10;
 const INK: [u8; 3] = [240, 247, 255];
 const PAPER: [u8; 3] = [12, 24, 42];
 
@@ -51,6 +53,12 @@ impl<'a> Console<'a> {
         };
         console.repaint();
         Some(console)
+    }
+
+    /// The framebuffer pitch is in pixels, not the map descriptor stride in bytes.
+    pub fn gop_line(&mut self) -> fmt::Result {
+        let (format, stride) = (self.frame.format(), self.frame.stride());
+        writeln!(self, " GOP: {format:?}  stride: {stride} px")
     }
 
     fn paint(&mut self, col: usize, row: usize) {
@@ -149,6 +157,33 @@ mod tests {
         let (rows, _) = pixels.as_chunks::<{ STRIDE * 4 }>();
         for row in rows {
             assert!(row[24 * 4..].iter().all(|&b| b == 0xaa));
+        }
+    }
+
+    #[test]
+    fn gop_line_uses_pitch_in_both_pixel_orders() {
+        const STRIDE: usize = 512;
+        for format in [PixelFormat::Rgb, PixelFormat::Bgr] {
+            let mut pixels = [0xaa; STRIDE * 60 * 4];
+            // SAFETY: padded backing covers the entire display for this iteration.
+            let mut frame = unsafe {
+                FrameBuffer::new(pixels.as_mut_ptr(), pixels.len(), 480, 60, STRIDE, format)
+            }
+            .unwrap();
+            let mut console = Console::new(&mut frame).unwrap();
+            console.write_str("early\nfirst\n").unwrap();
+            console.gop_line().unwrap();
+            let text = match format {
+                PixelFormat::Rgb => b" GOP: Rgb  stride: 512 px",
+                PixelFormat::Bgr => b" GOP: Bgr  stride: 512 px",
+            };
+            assert_eq!(&console.lines[1][..text.len()], text);
+            assert_eq!(frame.get(0, 20), Some(PAPER));
+            assert!(
+                pixels
+                    .chunks_exact(STRIDE * 4)
+                    .all(|row| row[480 * 4..].iter().all(|&x| x == 0xaa))
+            );
         }
     }
 
