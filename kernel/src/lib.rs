@@ -7,6 +7,7 @@ mod font;
 pub mod frames;
 pub mod heap;
 pub mod hid;
+pub mod keyboard;
 pub mod layers;
 pub mod notifications;
 pub mod pci;
@@ -59,6 +60,7 @@ pub struct Desktop {
     column: usize,
     row: usize,
     pressed: bool,
+    editor: Option<window::Editor>,
 }
 
 const _: () = assert!(size_of::<Desktop>() <= 1024);
@@ -87,6 +89,7 @@ impl Desktop {
             column: 0,
             row: 0,
             pressed: false,
+            editor: None,
         };
         for region in [panel, notes, palette] {
             desktop.paint(target, region);
@@ -109,7 +112,11 @@ impl Desktop {
                 self.layers.bounds(BACKGROUND).width,
             )),
             PANEL => Some(self.glyph_pixel(x, y)),
-            NOTES | PALETTE => Some(window::pixel(id - NOTES, Some(id) == active, x, y)),
+            NOTES => Some(match &self.editor {
+                Some(editor) => editor.pixel(active == Some(NOTES), x, y),
+                None => window::pixel(0, active == Some(NOTES), x, y),
+            }),
+            PALETTE => Some(window::pixel(1, active == Some(PALETTE), x, y)),
             CURSOR => pointer::pixel(x, y, self.pressed),
             _ => unreachable!(),
         });

@@ -1,4 +1,4 @@
-//! One qemu-xhci, one directly attached device, one interrupter.
+//! One qemu-xhci, up to two directly attached boot HID devices, one interrupter.
 use crate::platform;
 use citros_boot::{BootInfo, serial};
 use citros_kernel::hid::{self, Report};
@@ -83,6 +83,7 @@ impl Registers {
     }
 }
 
+const SLOTS: usize = 2;
 const EVENTS: usize = 64;
 struct Controller {
     regs: Registers,
@@ -103,8 +104,8 @@ impl Controller {
         let db = (regs.read(0x14) & !3) as usize;
         if op < 32
             || intr + 32 > 0x4000
-            || db + 8 > 0x4000
-            || regs.read(4) & 255 == 0
+            || db + (SLOTS + 1) * 4 > 0x4000
+            || (regs.read(4) & 255) < SLOTS as u32
             || regs.read(8) >> 21 & 0x7df != 0
             || regs.read(op + 8) & 1 == 0
         {
@@ -138,7 +139,7 @@ impl Controller {
         erst.write(0, events.base() as u32);
         erst.write(2, EVENTS as u32);
         let dcbaa = alloc(arena, 64)?;
-        regs.write(op + 0x38, 1);
+        regs.write(op + 0x38, SLOTS as u32);
         regs.pointer(op + 0x30, dcbaa.address());
         regs.pointer(op + 0x18, commands.base() | 1);
         regs.write(intr + 8, 1);
@@ -188,7 +189,11 @@ impl Controller {
         let ptr = self.commands.push(trb);
         fence(Ordering::Release);
         self.regs.write(self.db, 0);
-        self.completion(33, ptr)
+        let event = self.completion(33, ptr)?;
+        if trb.slot() != 0 && event.slot() != trb.slot() {
+            return Err("command slot");
+        }
+        Ok(event)
     }
 }
 
@@ -209,11 +214,20 @@ pub fn run(
         hc.dcbaa.address(),
         hc.op
     ));
-    let Some(mut mouse) = hc.enumerate(&mut arena)? else {
+    let mut inputs = hc.enumerate(&mut arena)?;
+    if inputs.iter().all(Option::is_none) {
         serial::write(b"CITROS: no mouse; idle\r\n");
         return Ok(());
-    };
+    }
     let mut pointer = citros_kernel::pointer::Pointer::new(desktop, &mut info.framebuffer);
+    let mut keyboard = citros_kernel::keyboard::Keyboard::default();
+    let has_keyboard = inputs
+        .iter()
+        .flatten()
+        .any(|input| input.kind == hid::Kind::Keyboard);
+    if has_keyboard {
+        pointer.enable_keyboard();
+    }
     // Keep both paths in the two comparison builds. Dropping MSI code only in
     // the polling baseline would change the ELF reservation and page display.
     let polling = core::hint::black_box(cfg!(feature = "poll"));
@@ -224,11 +238,24 @@ pub fn run(
         hc.regs.write(hc.intr, 3); // clear pending and enable interrupter 0
         hc.regs.write(hc.op, 1 | 1 << 2); // RS | INTE
     }
-    mouse.submit(&hc);
-    let (x, y) = pointer.position();
+    // No interrupt TDs until both devices have finished synchronous enumeration.
+    for input in inputs.iter_mut().flatten() {
+        input.submit(&hc);
+    }
     let mode = if polling { "poll" } else { "irq" };
-    serial::print(format_args!("CITROS: mouse ready {mode} x={x} y={y}\r\n"));
+    if has_keyboard {
+        serial::print(format_args!("CITROS: keyboard ready {mode}\r\n"));
+    }
+    if inputs
+        .iter()
+        .flatten()
+        .any(|input| input.kind == hid::Kind::Mouse)
+    {
+        let (x, y) = pointer.position();
+        serial::print(format_args!("CITROS: mouse ready {mode} x={x} y={y}\r\n"));
+    }
     let mut count = 0u64;
+    let mut n = 0u64;
     loop {
         if !polling {
             let (seq, merged) = crate::interrupts::wait_usb();
@@ -239,15 +266,31 @@ pub fn run(
             serial::print(format_args!("CITROS: irq seq={seq} merged={merged}\r\n"));
         }
         while let Some(event) = hc.event() {
-            let report = mouse.receive(event)?;
-            mouse.submit(&hc);
-            pointer.update(report);
-            count += 1;
-            let Report { buttons, dx, dy } = report;
-            let (x, y) = pointer.position();
-            serial::print(format_args!(
-                "CITROS: mouse n={count} dx={dx} dy={dy} buttons={buttons} x={x} y={y}\r\n"
-            ));
+            let index = event.slot().checked_sub(1).ok_or("missing HID slot")?;
+            let input = inputs
+                .get_mut(index as usize)
+                .and_then(Option::as_mut)
+                .ok_or("unexpected HID slot")?;
+            let report = input.receive(event)?;
+            input.submit(&hc);
+            match report {
+                mouse::InputReport::Keyboard(report) => {
+                    keyboard.update(report, |ch| pointer.type_byte(ch));
+                    n += 1;
+                    serial::print(format_args!(
+                        "CITROS: keyboard n={n} data={report:02x?}\r\n"
+                    ));
+                }
+                mouse::InputReport::Mouse(report) => {
+                    pointer.update(report);
+                    count += 1;
+                    let Report { buttons, dx, dy } = report;
+                    let (x, y) = pointer.position();
+                    serial::print(format_args!(
+                        "CITROS: mouse n={count} dx={dx} dy={dy} buttons={buttons} x={x} y={y}\r\n"
+                    ));
+                }
+            }
         }
         if polling {
             core::hint::spin_loop();

@@ -158,3 +158,44 @@ fn layout_preserves_diagnostics_when_the_pair_does_not_fit() {
         assert!(b.x + b.width <= w && b.y + b.height <= h);
     }
 }
+
+#[test]
+fn editor_damage_tracks_focus_and_typing_during_capture() {
+    let mut screen = Screen::new();
+    let mut d = Desktop::new(&mut screen, |_, _, _| [32; 3]);
+    let mut p = Pointer::new(&mut d, &mut screen);
+    let paper = [255, 249, 225];
+    let caret = [175, 70, 36];
+    let origin = (A.y + 42) * W + A.x + 34;
+    assert_eq!(p.target.pixels[origin + W + 2], [56, 47, 53]);
+    p.target.allowed = vec![A];
+    p.enable_keyboard();
+    assert_eq!(p.target.pixels[origin + W + 2], paper);
+    assert_eq!(p.target.pixels[origin], paper);
+    p.target.allowed.clear();
+    p.type_byte(b'X'); // Palette is front.
+    for dy in [100, 100, 75] {
+        send(&mut p, 0, dy, 0, &[]);
+    }
+    let mut damage = focus_damage().to_vec();
+    damage.push(Rect::new(A.x + 34, A.y + 42, 2, 16));
+    send(&mut p, 0, 0, 1, &damage);
+    assert_eq!(p.target.pixels[origin], caret);
+    full_redraw(&p);
+    let moved = Rect::new(132, 286, 248, 144);
+    send(&mut p, -60, -50, 1, &[A, moved]);
+    p.target.allowed = vec![Rect::new(166, 328, 14, 16)];
+    p.type_byte(b'M');
+    assert_eq!(p.target.pixels[329 * W + 168], [56, 47, 53]);
+    assert_eq!(p.target.pixels[328 * W + 178], caret);
+    full_redraw(&p);
+    // Keep dragging after the keystroke, returning to the original bounds.
+    send(&mut p, 60, 50, 1, &[moved, A]);
+    send(&mut p, 120, 70, 0, &[]);
+    damage[3].x += 12;
+    send(&mut p, 100, 0, 1, &damage);
+    assert_eq!(p.target.pixels[origin + 12], paper);
+    p.type_byte(8);
+    assert_eq!(p.target.pixels[origin + W + 2], [56, 47, 53]);
+    full_redraw(&p);
+}

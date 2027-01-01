@@ -1,14 +1,18 @@
 """Independent, back-to-front reference for the two opaque desktop windows."""
 
+from hashlib import sha256
 from pathlib import Path
 import re
 
 
-def sprite(index, active):
+def sprite(index, active, editor=None):
     font = (Path(__file__).resolve().parents[1] / 'kernel/src/font.rs').read_text()
     glyphs = [list(map(int, row.split(','))) for row in
               re.findall(r'^    \[([0-9, ]+)\],', font, re.MULTILINE)]
     assert len(glyphs) == 95
+    # Pin the reviewed 5x7 rows, so a changed glyph cannot change both oracles.
+    bitmap = bytes(bits for glyph in glyphs for bits in glyph)
+    assert sha256(bitmap).hexdigest() == 'fc447ad623f76335ef3cd0c6dfd903e54fb57011ff0e72a36513a9e103183c99'
     frame = ((132, 55, 32), (18, 75, 87))[index]
     pixels = bytearray(frame) * (248 * 144)
 
@@ -44,6 +48,11 @@ def sprite(index, active):
             rect(2, y, 244, 1, (200, 210, 203))
         rect(23, 32, 2, 110, (239, 164, 143))
         lines = ('Meet at the pier', 'before sunset.', 'Bring a camera!')
+        if editor is not None:
+            lines = editor.split('\n')
+            assert len(lines) <= 3 and all(len(line) <= 16 for line in lines)
+            if active:
+                rect(34 + len(lines[-1]) * 12, 42 + (len(lines)-1) * 36, 2, 16, (175, 70, 36))
         for y, line in zip((43, 79, 115), lines):
             text(36, y, line, (56, 47, 53))
     else:

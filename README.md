@@ -50,6 +50,10 @@ QEMU boots the same EFI and ELF with COM1 and with `-serial none`. For each gues
 
 Run `QEMU_USB=mouse QEMU_WINDOW=1 ./qemu_run.sh` to try the two overlapping windows below the diagnostics. Left-click the exposed part of Notes or Palette to bring it forward. Drag its title bar to move it and release to stop. The kernel repaints damaged rectangles without a full-screen copy or heap allocation. See [layer design and verification (Japanese)](docs/layers.md).
 
+### Typing in Notes
+
+Run `QEMU_USB=keyboard QEMU_WINDOW=1 ./qemu_run.sh` with a GUI-capable QEMU. Click Notes, then type using the US layout. Enter and Backspace edit three rows of 16 characters. The guest logs USB reports to serial for debugging; use test text only. For a headless check after `./build.sh`, run `python3 tests/qemu_keyboard.py`. See [keyboard and mouse tests](docs/keyboard.md).
+
 ### USB mouse and exception tests
 
 Use `QEMU_USB=xhci ./qemu_run.sh` for the controller alone or `QEMU_USB=mouse ./qemu_run.sh` for a virtual USB mouse. Add `QEMU_WINDOW=1` for a window if supported. No host USB passthrough is needed.

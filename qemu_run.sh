@@ -25,12 +25,15 @@ done
 devices=(-nic none)
 case ${QEMU_USB:-none} in
     none) ;;
-    xhci|mouse)
+    xhci|mouse|keyboard)
         devices+=(-device qemu-xhci,id=xhci,msi=on,msix=off)
-        if [[ $QEMU_USB == mouse ]]; then
+        if [[ $QEMU_USB != xhci ]]; then
             devices+=(-device usb-mouse,id=mouse,bus=xhci.0)
+        fi
+        if [[ $QEMU_USB == keyboard ]]; then
+            devices+=(-device usb-kbd,id=kbd,bus=xhci.0)
         fi ;;
-    *) echo 'QEMU_USB must be none, xhci or mouse' >&2; exit 1 ;;
+    *) echo 'QEMU_USB must be none, xhci, mouse or keyboard' >&2; exit 1 ;;
 esac
 if [[ ${QEMU_WINDOW:-0} != 1 ]]; then
     devices+=(-display none)

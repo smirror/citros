@@ -77,6 +77,14 @@ jobs:
           CARGO_TARGET_DIR=target/boot-check/bundle python3 -u tests/qemu_windows.py --evidence target/boot-check/windows 2>&1 | tee target/boot-check/windows.txt || status=$?
           python3 scripts/boot_bundle.py --verify --output target/boot-check/bundle
           exit "$status"
+      - name: Verify USB keyboard editing and mouse focus with polling and MSI
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          status=0
+          CARGO_TARGET_DIR=target/boot-check/bundle python3 -u tests/qemu_keyboard.py --evidence target/boot-check/keyboard 2>&1 | tee target/boot-check/keyboard.txt || status=$?
+          python3 scripts/boot_bundle.py --verify --output target/boot-check/bundle
+          exit "$status"
       - name: Verify original firmware is unchanged
         if: always() && hashFiles('mikanos-build/devenv/OVMF_CODE.fd') != ''
         run: sha256sum -c "$RUNNER_TEMP/firmware.sha256"
@@ -109,5 +117,14 @@ jobs:
             target/boot-check/windows/*/*.png
             target/boot-check/windows/*/*.regs
             target/boot-check/windows/*/*.wait
+            target/boot-check/keyboard/*/launch.json
+            target/boot-check/keyboard/*/expected.json
+            target/boot-check/keyboard/*/inputs.json
+            target/boot-check/keyboard/*/reports.txt
+            target/boot-check/keyboard/*/serial.log
+            target/boot-check/keyboard/*/qemu.log
+            target/boot-check/keyboard/*/*.png
+            target/boot-check/keyboard/*/*.regs
+            target/boot-check/keyboard/*/*.wait
           if-no-files-found: ignore
           retention-days: 7

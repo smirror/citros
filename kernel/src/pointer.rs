@@ -1,6 +1,6 @@
 //! The cursor is a transparent top layer, not a saved copy of screen pixels.
 use crate::{
-    CURSOR, Desktop,
+    CURSOR, Desktop, NOTES,
     drawing::{Rect, Rgb, Target},
     hid::Report,
     window,
@@ -64,6 +64,36 @@ impl<'a, T: Target> Pointer<'a, T> {
         }
     }
 
+    pub fn enable_keyboard(&mut self) {
+        self.desktop.editor = Some(window::Editor::default());
+        self.desktop
+            .paint(self.target, self.desktop.layers.bounds(NOTES));
+    }
+
+    pub fn type_byte(&mut self, ch: u8) {
+        let d = &mut self.desktop;
+        if d.windows().next() != Some(NOTES) {
+            return;
+        }
+        if let Some(damage) = d.editor.as_mut().and_then(|editor| editor.edit(ch)) {
+            for rect in damage {
+                self.paint_notes(rect);
+            }
+        }
+    }
+
+    fn paint_notes(&mut self, local: Rect) {
+        let bounds = self.desktop.layers.bounds(NOTES);
+        self.desktop.paint(
+            self.target,
+            Rect {
+                x: bounds.x + local.x,
+                y: bounds.y + local.y,
+                ..local
+            },
+        );
+    }
+
     pub fn position(&self) -> (usize, usize) {
         let r = self.desktop.layers.bounds(CURSOR);
         (r.x, r.y)
@@ -88,7 +118,7 @@ impl<'a, T: Target> Pointer<'a, T> {
             let old = d.layers.bounds(front);
             d.layers.raise(id);
             d.layers.raise(CURSOR);
-            // Only the two captions and the previously obscured part change.
+            // Both captions and the overlap change, plus the optional caret.
             for bounds in [old, r] {
                 let title = window::TITLE;
                 d.paint(
@@ -102,6 +132,9 @@ impl<'a, T: Target> Pointer<'a, T> {
             }
             if let Some(overlap) = old.intersection(r) {
                 d.paint(self.target, overlap);
+            }
+            if let Some(caret) = d.editor.as_ref().map(window::Editor::caret) {
+                self.paint_notes(caret);
             }
         }
     }

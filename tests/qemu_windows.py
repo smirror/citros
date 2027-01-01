@@ -89,11 +89,11 @@ def desktop(initial, moved):
     return background
 
 
-def check_frame(image, background, state):
+def check_frame(image, background, state, *, editor=None):
     label, (x, y), down, front, *origins = state
     expected = background.copy()
     for index in (1-front, front):
-        blit(expected, *origins[index], sprite(index, index == front))
+        blit(expected, *origins[index], sprite(index, index == front, editor))
     colors = {'#': bytes(3), '.': bytes((255, 184, 0)) if down else b'\xff'*3}
     for dy, row in enumerate(ARROW):
         for dx, part in enumerate(row):
