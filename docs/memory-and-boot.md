@@ -28,11 +28,13 @@ CARGO_TARGET_DIR="$out/bundle" python3 -u tests/qemu_input.py --evidence "$out/i
 python3 scripts/boot_bundle.py --verify --output "$out/bundle"
 CARGO_TARGET_DIR="$out/bundle" python3 -u tests/qemu_windows.py --evidence "$out/windows" > "$out/windows.log" 2>&1
 python3 scripts/boot_bundle.py --verify --output "$out/bundle"
+CARGO_TARGET_DIR="$out/bundle" python3 -u tests/qemu_keyboard.py --evidence "$out/keyboard" > "$out/keyboard.log" 2>&1
+python3 scripts/boot_bundle.py --verify --output "$out/bundle"
 ```
 
 `boot_bundle.py` は依存関係を初回ビルドのキャッシュから読み、空の一時ターゲットに通常版をオフラインビルドする。出力は `bundle/esp/EFI/BOOT/BOOTX64.EFI` と `bundle/esp/kernel.elf`。隣の `bundle/manifest.json` に Git 基点、ビルド入力の識別子、ツールの版、ターゲット、Cargo フラグと両ファイルの SHA-256 がある。入力識別子は対象のソース、リンカスクリプト、マニフェスト、ロックファイル、`build.sh` のパス順に `パス + NUL + SHA-256(内容)の32バイト` を連結した SHA-256。未追跡のソースも含み、Git 差分そのものやローカル設定は配布しない。`--verify` は再ビルドせず、ファイル構成と記録済みハッシュを照合する。署名ではない。別ビルドの PE は同じソースでも時刻等で変わり得るので、比較途中で作り直さない。
 
-`input/` の従来の18入力はそのまま実行する。別ゲストの `windows/{poll,irq}/` で[ウィンドウ操作と画面全体の復元](layers.md)も検査する。以下のページ数やアドレスは第8章時点の観測例で、カーネルのサイズ等により変化する。
+`input/` の従来の18入力はそのまま実行する。別ゲストの `windows/{poll,irq}/` で[ウィンドウ操作と画面全体の復元](layers.md)も検査する。さらに `keyboard/{poll,irq}/` では[仮想USBキーボードとマウスによるNotesの編集](keyboard.md)を検査する。以下のページ数やアドレスは第8章時点の観測例で、カーネルのサイズ等により変化する。
 
 ## [#59](https://github.com/smirror/citros/issues/59) の判定
 

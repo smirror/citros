@@ -41,6 +41,7 @@ class Guest:
         self.serial = serial
 
     def wait(self, pattern, timeout=90):
+        log = ''
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             log = self.serial.read_text(errors='replace') if self.serial.exists() else ''
@@ -51,7 +52,7 @@ class Guest:
                     ['panic', 'fatal stop', 'failed:', 'UEFI Interactive Shell']):
                 break
             time.sleep(0.05)
-        raise AssertionError(f'No {pattern} in {self.serial}: {log[-480:]}')
+        raise AssertionError(f'No {pattern} in {self.directory.name}/{self.serial.name}: {log[-480:]}')
 
     def qmp(self, name, **args):
         return command(self.stream, name, **args)

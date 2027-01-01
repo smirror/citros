@@ -52,6 +52,10 @@ python3 scripts/boot_bundle.py --verify --output target/boot-pair
 
 診断コンソールの下に Notes と Palette が重なって表示されます。`QEMU_USB=mouse QEMU_WINDOW=1 ./qemu_run.sh` で起動し、奥の窓の見えている部分を左クリックすると前面に出ます。タイトルバーを左ボタンでつかんで移動し、離すと止まります。画面全体をコピーせず、変更された矩形だけを描き直します。[描画方式と検証手順](docs/layers.md)を参照してください。
 
+### Notes への文字入力
+
+ウィンドウ対応の QEMU で `QEMU_USB=keyboard QEMU_WINDOW=1 ./qemu_run.sh` を実行し、Notes をクリックすると、US 配列で16文字×3行の入力と Enter・Backspace による編集ができます。USB 報告をシリアルに出すため、試験用の文字だけを入力してください。画面なしでも `./build.sh` の後に `python3 tests/qemu_keyboard.py` で[キーボードとマウスの試験](docs/keyboard.md)を実行できます。
+
 ### 仮想 USB マウスと例外の検査
 
 `QEMU_USB=xhci ./qemu_run.sh` はコントローラのみ、`QEMU_USB=mouse ./qemu_run.sh` は USB マウスも接続します。ウィンドウ対応の QEMU なら `QEMU_WINDOW=1` を追加できます。自動試験はウィンドウ不要です。
